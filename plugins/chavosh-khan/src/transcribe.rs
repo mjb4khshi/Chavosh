@@ -1,7 +1,7 @@
 use crate::audio::{normalize_audio, TARGET_SAMPLE_RATE};
 use sherpa_onnx::{
     OfflineModelConfig, OfflineNemoEncDecCtcModelConfig, OfflineRecognizer,
-    OfflineRecognizerConfig, OfflineTransducerModelConfig,
+    OfflineRecognizerConfig, OfflineTransducerModelConfig, OfflineWhisperModelConfig,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,11 @@ pub enum ModelLayout {
         encoder: PathBuf,
         decoder: PathBuf,
         joiner: PathBuf,
+        tokens: PathBuf,
+    },
+    Whisper {
+        encoder: PathBuf,
+        decoder: PathBuf,
         tokens: PathBuf,
     },
     NemoCtc {
@@ -46,18 +51,26 @@ pub fn detect_model_layout(model_dir: &Path) -> Result<ModelLayout, String> {
         return Err(format!("Model directory does not exist: {}", model_dir.display()));
     }
 
-    let tokens = find_file(model_dir, |n| n == "tokens.txt")
+    let tokens = find_file(model_dir, |n| n.ends_with("tokens.txt"))
         .ok_or_else(|| "Missing tokens.txt in model directory".to_string())?;
 
-    let encoder = find_file(model_dir, |n| n.starts_with("encoder") && n.ends_with(".onnx"));
-    let decoder = find_file(model_dir, |n| n.starts_with("decoder") && n.ends_with(".onnx"));
-    let joiner = find_file(model_dir, |n| n.starts_with("joiner") && n.ends_with(".onnx"));
+    let encoder = find_file(model_dir, |n| n.contains("encoder") && n.ends_with(".onnx"));
+    let decoder = find_file(model_dir, |n| n.contains("decoder") && n.ends_with(".onnx"));
+    let joiner = find_file(model_dir, |n| n.contains("joiner") && n.ends_with(".onnx"));
 
-    if let (Some(encoder), Some(decoder), Some(joiner)) = (encoder, decoder, joiner) {
+    if let (Some(encoder), Some(decoder), Some(joiner)) = (&encoder, &decoder, &joiner) {
         return Ok(ModelLayout::Transducer {
+            encoder: encoder.clone(),
+            decoder: decoder.clone(),
+            joiner: joiner.clone(),
+            tokens,
+        });
+    }
+
+    if let (Some(encoder), Some(decoder)) = (encoder, decoder) {
+        return Ok(ModelLayout::Whisper {
             encoder,
             decoder,
-            joiner,
             tokens,
         });
     }
@@ -67,7 +80,7 @@ pub fn detect_model_layout(model_dir: &Path) -> Result<ModelLayout, String> {
     }
 
     Err(
-        "Could not detect Shenava ONNX model files. Expected either (encoder*.onnx, decoder*.onnx, joiner*.onnx, tokens.txt) or (model*.onnx, tokens.txt)."
+        "Could not detect ONNX model files. Expected Transducer (encoder/decoder/joiner), Whisper (encoder/decoder), or NeMo CTC (model*.onnx) with tokens.txt."
             .to_string(),
     )
 }
@@ -105,6 +118,23 @@ pub fn create_recognizer(model_dir: &Path) -> Result<OfflineRecognizer, String> 
             // Shenava-Rizeh Zipformer2 RNN-T performs significantly better with modified_beam_search
             config.decoding_method = Some("modified_beam_search".to_string());
             config.max_active_paths = 4;
+        }
+        ModelLayout::Whisper {
+            encoder,
+            decoder,
+            tokens,
+        } => {
+            model_config.whisper = OfflineWhisperModelConfig {
+                encoder: Some(path_to_string(&encoder)),
+                decoder: Some(path_to_string(&decoder)),
+                language: Some(String::new()),
+                task: Some("transcribe".to_string()),
+                tail_paddings: -1,
+                enable_token_timestamps: true,
+                enable_segment_timestamps: false,
+            };
+            model_config.tokens = Some(path_to_string(&tokens));
+            config.decoding_method = Some("greedy_search".to_string());
         }
         ModelLayout::NemoCtc { model, tokens } => {
             model_config.nemo_ctc = OfflineNemoEncDecCtcModelConfig {
@@ -201,6 +231,16 @@ where
             if let Some(result) = stream.get_result() {
                 let mut chunk_tokens = result.tokens;
                 let mut chunk_ts = result.timestamps.unwrap_or_default();
+
+                // Fallback for models (like Whisper) that may return text without token arrays
+                if chunk_tokens.is_empty() && !result.text.trim().is_empty() {
+                    chunk_tokens = result
+                        .text
+                        .split_whitespace()
+                        .map(|w| format!("▁{w}"))
+                        .collect();
+                    chunk_ts.clear();
+                }
 
                 if chunk_ts.len() < chunk_tokens.len() {
                     let step = chunk_dur / chunk_tokens.len().max(1) as f32;

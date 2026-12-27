@@ -104,10 +104,16 @@ export function SettingsModal() {
       .then((status) => {
         setPluginStatus(status);
         const preferred: ChavoshKhanEdition =
-          status.model_edition === "lite" ? "lite" : "pro";
+          status.model_edition === "ultra"
+            ? "ultra"
+            : status.model_edition === "lite"
+            ? "lite"
+            : "pro";
         setPluginEdition(preferred);
         const url =
-          preferred === "pro"
+          preferred === "ultra"
+            ? status.default_url_ultra || getChavoshKhanReleaseUrl("ultra")
+            : preferred === "pro"
             ? status.default_url_pro || getChavoshKhanReleaseUrl("pro")
             : status.default_url_lite || getChavoshKhanReleaseUrl("lite");
         setPluginUrl(url);
@@ -118,7 +124,9 @@ export function SettingsModal() {
   const handleSelectEdition = (edition: ChavoshKhanEdition) => {
     setPluginEdition(edition);
     const url =
-      edition === "pro"
+      edition === "ultra"
+        ? pluginStatus?.default_url_ultra || getChavoshKhanReleaseUrl("ultra")
+        : edition === "pro"
         ? pluginStatus?.default_url_pro || getChavoshKhanReleaseUrl("pro")
         : pluginStatus?.default_url_lite || getChavoshKhanReleaseUrl("lite");
     setPluginUrl(url);
@@ -556,7 +564,15 @@ export function SettingsModal() {
               </div>
               <span className="text-[11px] font-bold text-neutral">
                 {pluginStatus?.installed && pluginStatus?.model_installed
-                  ? `Installed (${pluginStatus.model_edition === "pro" ? "FP32 Pro" : pluginStatus.model_edition === "lite" ? "int8 Lite" : "Custom"}) / نصب شده`
+                  ? `Installed (${
+                      pluginStatus.model_edition === "ultra"
+                        ? "Whisper Turbo"
+                        : pluginStatus.model_edition === "pro"
+                        ? "FP32 Pro"
+                        : pluginStatus.model_edition === "lite"
+                        ? "int8 Lite"
+                        : "Custom"
+                    }) / نصب شده`
                   : pluginStatus?.installed
                   ? "Binary only / فقط باینری"
                   : "Not installed / نصب نشده"}
@@ -569,38 +585,52 @@ export function SettingsModal() {
                   Chavosh-Khan (چاووش‌خوان)
                 </div>
                 <div className="text-[11px] text-neutral mt-0.5">
-                  Offline AI lyrics generator (.lrc) powered by Shenava-Rizeh v1.6 / تولید آفلاین متن همگام‌سازی‌شده
+                  Offline AI lyrics generator (.lrc) — Shenava-Rizeh v1.6 &amp; Whisper Turbo / تولید آفلاین لیریک
                 </div>
               </div>
 
-              {/* Model Edition Selector: Lite (int8) vs Pro (FP32) */}
-              <div className="grid grid-cols-2 gap-2">
+              {/* Model Edition Selector: Lite (int8), Pro (FP32), Ultra (Whisper Turbo) */}
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => handleSelectEdition("lite")}
                   disabled={pluginBusy}
-                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
                     pluginEdition === "lite"
                       ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
                       : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
                   }`}
                 >
-                  <div className="text-xs font-bold text-base-content">Lite (int8)</div>
-                  <div className="text-[10px] text-neutral mt-0.5">~67 MB · سبک و سریع</div>
+                  <div className="text-[11px] font-bold text-base-content">Lite (int8)</div>
+                  <div className="text-[9.5px] text-neutral mt-0.5">~67 MB · سبک</div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleSelectEdition("pro")}
                   disabled={pluginBusy}
-                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
                     pluginEdition === "pro"
                       ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
                       : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
                   }`}
                 >
-                  <div className="text-xs font-bold text-base-content">High Accuracy (FP32)</div>
-                  <div className="text-[10px] text-neutral mt-0.5">~234 MB · دقت بالاتر روی موزیک</div>
+                  <div className="text-[11px] font-bold text-base-content">Pro (FP32)</div>
+                  <div className="text-[9.5px] text-neutral mt-0.5">~234 MB · دقیق</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectEdition("ultra")}
+                  disabled={pluginBusy}
+                  className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                    pluginEdition === "ultra"
+                      ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
+                      : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
+                  }`}
+                >
+                  <div className="text-[11px] font-bold text-base-content">Ultra (Whisper)</div>
+                  <div className="text-[9.5px] text-neutral mt-0.5">~540 MB · مداحی/اکو</div>
                 </button>
               </div>
 
@@ -695,7 +725,7 @@ export function SettingsModal() {
                 </div>
 
                 <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-base-content/[0.08] text-base-content">
-                  v1.1.0
+                  v1.1.1
                 </span>
               </div>
 

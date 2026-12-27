@@ -4,7 +4,7 @@ import { type Track } from "../stores/playerStore";
 import { isTauri } from "./browserAudio";
 import { parseLrc, type LyricsData } from "./lyrics";
 
-export type ChavoshKhanEdition = "lite" | "pro";
+export type ChavoshKhanEdition = "lite" | "pro" | "ultra";
 
 export interface PluginStatus {
   installed: boolean;
@@ -14,6 +14,7 @@ export interface PluginStatus {
   default_url?: string;
   default_url_lite?: string;
   default_url_pro?: string;
+  default_url_ultra?: string;
 }
 
 export interface LyricsGenProgress {
@@ -45,9 +46,10 @@ export async function checkChavoshKhanPlugin(): Promise<PluginStatus> {
       model_installed: false,
       model_edition: null,
       path: null,
-      default_url: getChavoshKhanReleaseUrl("lite"),
+      default_url: getChavoshKhanReleaseUrl("pro"),
       default_url_lite: getChavoshKhanReleaseUrl("lite"),
       default_url_pro: getChavoshKhanReleaseUrl("pro"),
+      default_url_ultra: getChavoshKhanReleaseUrl("ultra"),
     };
   }
   return invoke<PluginStatus>("check_chavosh_khan_plugin");
@@ -205,6 +207,29 @@ export function saveLyricsVariant(
     );
   } catch {
     // Ignore storage quota error
+  }
+}
+
+/**
+ * Deletes cached, companion .lrc, and embedded lyrics for a track.
+ */
+export async function deleteLyricsForTrack(track: Track): Promise<void> {
+  const key = getLyricsCacheKey(track);
+  memoryLyricsCache.delete(key);
+  try {
+    localStorage.removeItem(`${PERSISTENT_LYRICS_STORAGE_PREFIX}${key}`);
+    localStorage.removeItem(`${VARIANT_LYRICS_STORAGE_PREFIX}standard_${key}`);
+    localStorage.removeItem(`${VARIANT_LYRICS_STORAGE_PREFIX}chavosh_khan_${key}`);
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (isTauri() && track.path) {
+    try {
+      await invoke("delete_track_lyrics", { path: track.path });
+    } catch (err) {
+      console.warn("Failed to delete native track lyrics:", err);
+    }
   }
 }
 

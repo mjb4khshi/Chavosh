@@ -9,13 +9,14 @@ on:
       tag:
         description: 'Release tag to attach Chavosh-Khan archives to'
         required: false
-        default: 'v1.1.0'
+        default: 'v1.1.1'
 
 permissions:
   contents: write
 
 env:
   HF_MODEL_BASE: https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6-sherpa-onnx/resolve/main
+  WHISPER_TURBO_URL: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2
 
 jobs:
   build-plugin:
@@ -55,7 +56,7 @@ jobs:
         working-directory: plugins/chavosh-khan
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package Lite (int8) & Pro (FP32) archives (Windows)
+      - name: Package Lite (int8), Pro (FP32) & Ultra (Whisper Turbo) archives (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -80,7 +81,18 @@ jobs:
           }
           Compress-Archive -Path "dist-pro/*" -DestinationPath "chavosh-khan-${{ matrix.slug }}-pro.zip" -Force
 
-      - name: Package Lite (int8) & Pro (FP32) archives (Unix)
+          # Ultra (Whisper Large-v3-Turbo int8 ~540MB)
+          New-Item -ItemType Directory -Force -Path dist-ultra | Out-Null
+          Copy-Item $bin "dist-ultra/"
+          Write-Host "Downloading Whisper Turbo..."
+          curl.exe -fL "${{ env.WHISPER_TURBO_URL }}" -o whisper-turbo.tar.bz2
+          tar -xjf whisper-turbo.tar.bz2
+          Copy-Item "sherpa-onnx-whisper-turbo/turbo-encoder.int8.onnx" "dist-ultra/"
+          Copy-Item "sherpa-onnx-whisper-turbo/turbo-decoder.int8.onnx" "dist-ultra/"
+          Copy-Item "sherpa-onnx-whisper-turbo/turbo-tokens.txt" "dist-ultra/"
+          Compress-Archive -Path "dist-ultra/*" -DestinationPath "chavosh-khan-${{ matrix.slug }}-ultra.zip" -Force
+
+      - name: Package Lite (int8), Pro (FP32) & Ultra (Whisper Turbo) archives (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -107,6 +119,18 @@ jobs:
           done
           (cd dist-pro && zip -r "../chavosh-khan-${{ matrix.slug }}-pro.zip" .)
 
+          # Ultra (Whisper Large-v3-Turbo int8 ~540MB)
+          mkdir -p dist-ultra
+          cp "$BIN" "dist-ultra/${{ matrix.bin_name }}"
+          chmod +x "dist-ultra/${{ matrix.bin_name }}"
+          echo "Downloading Whisper Turbo..."
+          curl -fL "${{ env.WHISPER_TURBO_URL }}" -o whisper-turbo.tar.bz2
+          tar -xjf whisper-turbo.tar.bz2
+          cp sherpa-onnx-whisper-turbo/turbo-encoder.int8.onnx dist-ultra/
+          cp sherpa-onnx-whisper-turbo/turbo-decoder.int8.onnx dist-ultra/
+          cp sherpa-onnx-whisper-turbo/turbo-tokens.txt dist-ultra/
+          (cd dist-ultra && zip -r "../chavosh-khan-${{ matrix.slug }}-ultra.zip" .)
+
       - name: Determine release tag
         id: release_tag
         shell: bash
@@ -117,10 +141,11 @@ jobs:
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload Lite & Pro archives to GitHub Release
+      - name: Upload Lite, Pro & Ultra archives to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_tag.outputs.tag }}
           files: |
             chavosh-khan-${{ matrix.slug }}-lite.zip
             chavosh-khan-${{ matrix.slug }}-pro.zip
+            chavosh-khan-${{ matrix.slug }}-ultra.zip

@@ -285,6 +285,39 @@ async fn get_track_lyrics(path: String) -> Result<Option<TrackLyrics>, String> {
     Ok(None)
 }
 
+#[tauri::command]
+async fn delete_track_lyrics(path: String) -> Result<(), String> {
+    use lofty::config::WriteOptions;
+    let p = Path::new(&path);
+
+    // 1. Remove companion .lrc file if present
+    let lrc_path = p.with_extension("lrc");
+    if lrc_path.is_file() {
+        let _ = std::fs::remove_file(&lrc_path);
+    }
+
+    // 2. Strip embedded Lyrics tag if present
+    if p.is_file() {
+        if let Ok(mut tagged) = lofty::read_from_path(p) {
+            let tag_types: Vec<_> = tagged.tags().iter().map(|t| t.tag_type()).collect();
+            let mut modified = false;
+            for tt in tag_types {
+                if let Some(tag) = tagged.tag_mut(tt) {
+                    if tag.get_string(&ItemKey::Lyrics).is_some() {
+                        tag.remove_key(&ItemKey::Lyrics);
+                        modified = true;
+                    }
+                }
+            }
+            if modified {
+                let _ = tagged.save_to_path(p, WriteOptions::default());
+            }
+        }
+    }
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -308,6 +341,7 @@ pub fn run() {
             start_dragging,
             get_track_cover,
             get_track_lyrics,
+            delete_track_lyrics,
             plugin::check_chavosh_khan_plugin,
             plugin::install_chavosh_khan_from_path,
             plugin::download_chavosh_khan_plugin,

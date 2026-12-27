@@ -11,6 +11,7 @@ import {
   Sparkles,
   Globe,
   Radio,
+  Trash2,
 } from "lucide-react";
 import { usePlayerStore, selectCurrentTrack } from "../stores/playerStore";
 import { findActiveLyricIndex, parseLrc, type LyricsData } from "../utils/lyrics";
@@ -19,6 +20,7 @@ import {
   saveLyricsToCache,
   saveLyricsVariant,
   getSavedLyricsVariant,
+  deleteLyricsForTrack,
   fetchYouTubeCaptions,
   checkChavoshKhanPlugin,
   generateLyricsWithChavoshKhan,
@@ -173,6 +175,15 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleDeleteLyrics = async () => {
+    if (!currentTrack) return;
+    await deleteLyricsForTrack(currentTrack);
+    setStandardVariant(null);
+    setAiVariant(null);
+    setCurrentLyrics(null);
+    triggerAudioReload();
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -480,6 +491,18 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
               title={copied ? "Copied!" : "Copy lyrics"}
             >
               {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+            </button>
+          )}
+
+          {/* Delete / Clear Lyrics */}
+          {currentLyrics && currentTrack && (
+            <button
+              type="button"
+              onClick={handleDeleteLyrics}
+              className="w-6 h-6 rounded-full flex items-center justify-center transition-colors cursor-pointer text-base-content/65 hover:text-red-400 hover:bg-red-500/15"
+              title="Delete / clear lyrics for this track / پاک کردن لیریک این آهنگ"
+            >
+              <Trash2 size={12} />
             </button>
           )}
 

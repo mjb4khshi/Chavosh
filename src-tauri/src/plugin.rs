@@ -38,6 +38,10 @@ pub fn default_download_url_pro() -> String {
     format!("{DEFAULT_RELEASE_BASE}/chavosh-khan-{PLATFORM_SLUG}-pro.zip")
 }
 
+pub fn default_download_url_ultra() -> String {
+    format!("{DEFAULT_RELEASE_BASE}/chavosh-khan-{PLATFORM_SLUG}-ultra.zip")
+}
+
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -50,6 +54,7 @@ pub struct PluginStatus {
     pub default_url: String,
     pub default_url_lite: String,
     pub default_url_pro: String,
+    pub default_url_ultra: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,14 +101,24 @@ fn detect_model_edition(dir: &Path) -> Option<String> {
     if !dir.is_dir() {
         return None;
     }
-    if dir.join("encoder.onnx").is_file() {
-        return Some("pro".to_string());
-    }
-    if dir.join("encoder.int8.onnx").is_file() {
-        return Some("lite".to_string());
-    }
-    if dir.join("model.onnx").is_file() {
-        return Some("custom".to_string());
+    if let Ok(entries) = fs::read_dir(dir) {
+        let names: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .map(|n| n.to_lowercase())
+            .collect();
+        if names.iter().any(|n| n.contains("turbo") && n.ends_with(".onnx")) {
+            return Some("ultra".to_string());
+        }
+        if names.iter().any(|n| n == "encoder.onnx") {
+            return Some("pro".to_string());
+        }
+        if names.iter().any(|n| n == "encoder.int8.onnx") {
+            return Some("lite".to_string());
+        }
+        if names.iter().any(|n| n.ends_with(".onnx")) {
+            return Some("custom".to_string());
+        }
     }
     None
 }
@@ -112,13 +127,15 @@ fn clean_old_model_files(dir: &Path) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             let p = entry.path();
-            if p.is_file()
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.eq_ignore_ascii_case("onnx"))
-                    .unwrap_or(false)
-            {
-                let _ = fs::remove_file(&p);
+            if p.is_file() {
+                let lower = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if lower.ends_with(".onnx") || lower.ends_with("tokens.txt") {
+                    let _ = fs::remove_file(&p);
+                }
             }
         }
     }
@@ -137,14 +154,16 @@ fn inspect_plugin_dir(dir: &Path) -> PluginStatus {
 
     let default_url_lite = default_download_url_lite();
     let default_url_pro = default_download_url_pro();
+    let default_url_ultra = default_download_url_ultra();
     PluginStatus {
         installed,
         model_installed,
         model_edition,
         path,
-        default_url: default_url_lite.clone(),
+        default_url: default_url_pro.clone(),
         default_url_lite,
         default_url_pro,
+        default_url_ultra,
     }
 }
 
