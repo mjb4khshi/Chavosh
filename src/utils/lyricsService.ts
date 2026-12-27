@@ -1,7 +1,97 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { type Track } from "../stores/playerStore";
 import { isTauri } from "./browserAudio";
 import { parseLrc, type LyricsData } from "./lyrics";
+
+export interface PluginStatus {
+  installed: boolean;
+  model_installed: boolean;
+  path: string | null;
+  default_url?: string;
+}
+
+export interface LyricsGenProgress {
+  percent: number;
+  stage: string;
+}
+
+function getDefaultArchiveName(): string {
+  if (typeof navigator !== "undefined") {
+    const ua = navigator.userAgent.toLowerCase();
+    if (ua.includes("mac")) return "chavosh-khan-macos-arm64.zip";
+    if (ua.includes("linux")) return "chavosh-khan-linux-x64.zip";
+  }
+  return "chavosh-khan-windows-x64.zip";
+}
+
+export const CHAVOSH_KHAN_DEFAULT_RELEASE_URL = `https://github.com/mjb4khshi/Chavosh/releases/download/v1.1.0/${getDefaultArchiveName()}`;
+
+export async function checkChavoshKhanPlugin(): Promise<PluginStatus> {
+  if (!isTauri()) {
+    return {
+      installed: false,
+      model_installed: false,
+      path: null,
+      default_url: CHAVOSH_KHAN_DEFAULT_RELEASE_URL,
+    };
+  }
+  return invoke<PluginStatus>("check_chavosh_khan_plugin");
+}
+
+export async function installChavoshKhanFromPath(
+  sourcePath: string
+): Promise<PluginStatus> {
+  if (!isTauri()) {
+    throw new Error("نصب افزونه تنها در نسخه دسکتاپ چاووش ممکن است.");
+  }
+  return invoke<PluginStatus>("install_chavosh_khan_from_path", {
+    sourcePath,
+  });
+}
+
+export async function downloadChavoshKhanPlugin(
+  url: string = CHAVOSH_KHAN_DEFAULT_RELEASE_URL
+): Promise<PluginStatus> {
+  if (!isTauri()) {
+    throw new Error("دانلود افزونه تنها در نسخه دسکتاپ چاووش ممکن است.");
+  }
+  return invoke<PluginStatus>("download_chavosh_khan_plugin", { url });
+}
+
+export async function generateLyricsWithChavoshKhan(
+  trackPath: string,
+  onProgress?: (progress: LyricsGenProgress) => void,
+  embed: boolean = true
+): Promise<string> {
+  if (!isTauri()) {
+    throw new Error("تولید لیریک با چاووش‌خوان تنها در نسخه دسکتاپ ممکن است.");
+  }
+
+  let unlisten: UnlistenFn | undefined;
+  try {
+    if (onProgress) {
+      unlisten = await listen<LyricsGenProgress>(
+        "lyrics-gen-progress",
+        (event) => {
+          if (event.payload) {
+            onProgress(event.payload);
+          }
+        }
+      );
+    }
+
+    const lrc = await invoke<string>("generate_lyrics_with_chavosh_khan", {
+      trackPath,
+      embed,
+    });
+    return lrc;
+  } finally {
+    if (unlisten) {
+      unlisten();
+    }
+  }
+}
 
 interface TauriTrackLyrics {
   synced: string | null;
@@ -530,7 +620,7 @@ export async function fetchLyricsForTrack(
       const timeoutId = setTimeout(() => controller.abort(), 4000);
 
       const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
-        headers: { "User-Agent": "Chavosh Music Player v1.0.0" },
+        headers: { "User-Agent": "Chavosh Music Player v1.1.0" },
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -566,7 +656,7 @@ export async function fetchLyricsForTrack(
       const searchRes = await fetch(
         `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
         {
-          headers: { "User-Agent": "Chavosh Music Player v1.0.0" },
+          headers: { "User-Agent": "Chavosh Music Player v1.1.0" },
           signal: controller.signal,
         }
       );

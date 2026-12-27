@@ -8,7 +8,7 @@ export interface LyricsData {
   synced: boolean;
   lines: LyricLine[];
   plain?: string;
-  source: "embedded" | "lrc_file" | "lrclib" | "sample" | "manual";
+  source: "embedded" | "lrc_file" | "lrclib" | "sample" | "manual" | "chavosh_khan";
   artist?: string;
   title?: string;
 }

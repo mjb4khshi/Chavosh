@@ -16,11 +16,33 @@ jobs:
         include:
           - platform: 'windows-latest'
             args: '--target x86_64-pc-windows-msvc'
+            targets: 'x86_64-pc-windows-msvc'
+          - platform: 'ubuntu-22.04'
+            args: ''
+            targets: ''
+          - platform: 'macos-latest'
+            args: '--target universal-apple-darwin'
+            targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
 
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -31,7 +53,7 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: ${{ matrix.targets }}
 
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
@@ -53,16 +75,18 @@ jobs:
 
             A modern, ultra-smooth desktop audio player built with **Tauri v2**, **Rust**, and **Sarv UI**.
 
-            ### ✨ Highlights in this Release:
+            ### ✨ Highlights in v1.1:
+            - **Chavosh-Khan (چاووش‌خوان) Offline AI Lyrics Plugin**: Optional out-of-process sidecar CLI plugin system for offline Persian speech-to-text `.lrc` lyrics generation powered by the lightweight Shenava ONNX model.
+            - **Cross-Platform Builds**: Official builds for **Windows (x64)**, **Linux (Ubuntu 22.04+)**, and **macOS (Universal Binary — Apple Silicon & Intel)**.
             - **Karaoke Synced Lyrics**: Real-time synchronized karaoke lyrics with `.lrc` parsing, embedded tag extraction, and automatic search across LRCLIB and YouTube Captions.
-            - **Audiophile Liquid Wave Equalizer**: Dynamic 64-band FFT undulating wave ribbon closely hugging the vinyl rim, synced with cover artwork hues.
-            - **Kick Transient Beat Pulse**: Intelligent transient flux onset detection delivering an authentic speaker-cone thump on kick drum beats.
-            - **Dual-Deck Gapless Crossfade**: Seamless DJ-grade transitions between tracks with zero audio gaps or stutters.
-            - **Sarv UI 0.3.1 Design System**: 8 handcrafted themes, frosted glass typography, and customizable text scaling.
+            - **Audiophile Liquid Wave Equalizer & Beat Pulse**: Dynamic 64-band FFT undulating wave ribbon closely hugging the vinyl rim.
+            - **Dual-Deck Gapless Crossfade**: Seamless DJ-grade transitions between tracks.
 
             ### 📦 Download Assets:
-            - **Windows Setup Installer (`.exe`)**: `Chavosh___VERSION___x64-setup.exe` *(Recommended)*
-            - **Windows MSI Package (`.msi`)**: `Chavosh___VERSION___x64_en-US.msi`
+            - **Windows**: `.exe` (NSIS Setup Installer) / `.msi`
+            - **Linux**: `.AppImage` / `.deb` / `.rpm`
+            - **macOS**: Universal `.dmg` (Apple Silicon + Intel)
+            - **Optional Plugin**: Download **Chavosh-Khan** separately and install it from *Settings → افزونه‌ها (Plugins)*.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

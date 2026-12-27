@@ -30,6 +30,7 @@ export interface Settings {
   coverTint: boolean;
   vinylVisualizerEnabled?: boolean;
   vinylBeatPulseEnabled?: boolean;
+  embedGeneratedLyrics?: boolean;
 }
 
 interface PlayerState {
@@ -254,6 +255,7 @@ export const usePlayerStore = create<PlayerState>()(
         coverTint: true,
         vinylVisualizerEnabled: true,
         vinylBeatPulseEnabled: true,
+        embedGeneratedLyrics: true,
       },
 
       setTracks: (tracks) => set({ tracks }),

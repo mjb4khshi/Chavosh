@@ -1,3 +1,5 @@
+mod plugin;
+
 use lofty::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -303,7 +305,11 @@ pub fn run() {
             is_always_on_top,
             start_dragging,
             get_track_cover,
-            get_track_lyrics
+            get_track_lyrics,
+            plugin::check_chavosh_khan_plugin,
+            plugin::install_chavosh_khan_from_path,
+            plugin::download_chavosh_khan_plugin,
+            plugin::generate_lyrics_with_chavosh_khan
         ])
         .run(tauri::generate_context!())
         .expect("error while running chavosh");

@@ -1,0 +1,97 @@
+name: Release Chavosh-Khan Plugin
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach Chavosh-Khan archives to'
+        required: false
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+env:
+  HF_MODEL_BASE: https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6-sherpa-onnx/resolve/main
+
+jobs:
+  build-plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_name: chavosh-khan.exe
+            archive_name: chavosh-khan-windows-x64.zip
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bin_name: chavosh-khan
+            archive_name: chavosh-khan-linux-x64.zip
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            bin_name: chavosh-khan
+            archive_name: chavosh-khan-macos-arm64.zip
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './plugins/chavosh-khan'
+
+      - name: Build chavosh-khan release binary
+        working-directory: plugins/chavosh-khan
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package binary + Shenava-Rizeh v1.6 int8 model (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-plugin | Out-Null
+          Copy-Item "plugins/chavosh-khan/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist-plugin/"
+          foreach ($f in @("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")) {
+            Write-Host "Downloading $f..."
+            Invoke-WebRequest -Uri "${{ env.HF_MODEL_BASE }}/$f" -OutFile "dist-plugin/$f"
+          }
+          Compress-Archive -Path "dist-plugin/*" -DestinationPath "${{ matrix.archive_name }}" -Force
+
+      - name: Package binary + Shenava-Rizeh v1.6 int8 model (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist-plugin
+          cp "plugins/chavosh-khan/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist-plugin/${{ matrix.bin_name }}"
+          chmod +x "dist-plugin/${{ matrix.bin_name }}"
+          for f in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt; do
+            echo "Downloading $f..."
+            curl -fL "${{ env.HF_MODEL_BASE }}/$f" -o "dist-plugin/$f"
+          done
+          (cd dist-plugin && zip -r "../${{ matrix.archive_name }}" .)
+
+      - name: Determine release tag
+        id: release_tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload archive to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_tag.outputs.tag }}
+          files: ${{ matrix.archive_name }}

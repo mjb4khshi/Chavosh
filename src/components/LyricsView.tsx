@@ -18,6 +18,9 @@ import {
   extractCleanMetadata,
   saveLyricsToCache,
   fetchYouTubeCaptions,
+  checkChavoshKhanPlugin,
+  generateLyricsWithChavoshKhan,
+  type LyricsGenProgress,
 } from "../utils/lyricsService";
 import { formatTime } from "../utils/format";
 import SarvButton from "./sarv/SarvButton";
@@ -37,6 +40,9 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
   const loadLyrics = usePlayerStore((s) => s.loadLyrics);
   const lyricsFontSize = usePlayerStore((s) => s.lyricsFontSize);
   const setLyricsFontSize = usePlayerStore((s) => s.setLyricsFontSize);
+  const embedGeneratedLyrics = usePlayerStore(
+    (s) => s.settings.embedGeneratedLyrics ?? true
+  );
 
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -45,6 +51,9 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
   const [isSearchingManual, setIsSearchingManual] = useState(false);
   const [isSearchingYouTube, setIsSearchingYouTube] = useState(false);
   const [showSearchBar, setShowSearchBar] = useState(false);
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [aiProgress, setAiProgress] = useState<LyricsGenProgress | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   // Auto-sync search query with current track
   useEffect(() => {
@@ -170,7 +179,7 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
       const res = await fetch(
         `https://lrclib.net/api/search?q=${encodeURIComponent(manualQuery.trim())}`,
         {
-          headers: { "User-Agent": "Chavosh Music Player v1.0.0" },
+          headers: { "User-Agent": "Chavosh Music Player v1.1.0" },
         }
       );
       if (res.ok) {
@@ -215,6 +224,37 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
       console.warn("YouTube captions search failed:", err);
     } finally {
       setIsSearchingYouTube(false);
+    }
+  };
+
+  const handleGenerateWithChavoshKhan = async () => {
+    if (!currentTrack || !currentTrack.path || isGeneratingAi) return;
+    setAiError(null);
+    setAiProgress({ percent: 0, stage: "در حال آماده‌سازی..." });
+    setIsGeneratingAi(true);
+    try {
+      const status = await checkChavoshKhanPlugin();
+      if (!status.installed || !status.model_installed) {
+        setAiError("Chavosh-Khan plugin or model is not installed. Go to Settings → Plugins / افزونه چاووش‌خوان یا مدل آن نصب نشده است. از بخش تنظیمات > افزونه‌ها نصب کنید.");
+        return;
+      }
+
+      const lrc = await generateLyricsWithChavoshKhan(
+        currentTrack.path,
+        (progress) => setAiProgress(progress),
+        embedGeneratedLyrics
+      );
+      const parsed = parseLrc(lrc, "chavosh_khan");
+      parsed.title = currentTrack.title;
+      parsed.artist = currentTrack.artist;
+      setCurrentLyrics(parsed);
+      saveLyricsToCache(currentTrack, parsed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAiError(msg || "تولید لیریک با خطا مواجه شد.");
+    } finally {
+      setIsGeneratingAi(false);
+      setAiProgress(null);
     }
   };
 
@@ -572,7 +612,26 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
               </SarvButton>
             </div>
 
-            <div className="flex items-center gap-2 mt-1">
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+              <SarvButton
+                variant="primary"
+                size="sm"
+                onClick={handleGenerateWithChavoshKhan}
+                disabled={isGeneratingAi || !currentTrack?.path}
+                icon={
+                  isGeneratingAi ? (
+                    <RotateCw size={12} className="animate-spin" />
+                  ) : (
+                    <Mic2 size={12} />
+                  )
+                }
+                className="text-xs"
+              >
+                {isGeneratingAi
+                  ? `Generating... ${aiProgress?.percent ?? 0}% / در حال تولید`
+                  : "Generate with Chavosh-Khan / تولید لیریک با چاووش‌خوان"}
+              </SarvButton>
+
               <SarvButton
                 variant="soft"
                 styleType="soft"
@@ -584,6 +643,18 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
                 Upload .LRC
               </SarvButton>
             </div>
+
+            {isGeneratingAi && aiProgress?.stage && (
+              <p className="text-[11px] text-neutral" dir="rtl">
+                {aiProgress.stage}
+              </p>
+            )}
+
+            {aiError && (
+              <p className="text-[11px] text-red-400" dir="rtl">
+                {aiError}
+              </p>
+            )}
           </div>
         )}
       </div>

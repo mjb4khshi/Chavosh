@@ -1,7 +1,17 @@
 import React, { useState, useRef, useEffect } from "react";
-import { X, Check, Palette, Sliders, Zap, Pin, Sparkles, Monitor, ChevronDown, Disc, Info, User, Github, ExternalLink } from "lucide-react";
+import { X, Check, Palette, Sliders, Zap, Pin, Sparkles, Monitor, ChevronDown, Disc, Info, User, Github, ExternalLink, Puzzle, Download, FolderOpen, RotateCw } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { usePlayerStore } from "../stores/playerStore";
 import { setAlwaysOnTop } from "../utils/window";
+import {
+  checkChavoshKhanPlugin,
+  downloadChavoshKhanPlugin,
+  installChavoshKhanFromPath,
+  CHAVOSH_KHAN_DEFAULT_RELEASE_URL,
+  type PluginStatus,
+} from "../utils/lyricsService";
+import { isTauri } from "../utils/browserAudio";
+import SarvButton from "./sarv/SarvButton";
 
 const SARV_THEMES = [
   { id: "persian-dark", name: "Persian Dark", dot: "#0066a4" },
@@ -70,6 +80,62 @@ export function SettingsModal() {
 
   const [themeDropdownOpen, setThemeDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const [pluginStatus, setPluginStatus] = useState<PluginStatus | null>(null);
+  const [pluginBusy, setPluginBusy] = useState(false);
+  const [pluginMessage, setPluginMessage] = useState<string | null>(null);
+  const [pluginError, setPluginError] = useState<string | null>(null);
+  const [pluginUrl, setPluginUrl] = useState(CHAVOSH_KHAN_DEFAULT_RELEASE_URL);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    checkChavoshKhanPlugin()
+      .then((status) => {
+        setPluginStatus(status);
+        if (status.default_url) {
+          setPluginUrl(status.default_url);
+        }
+      })
+      .catch(() => setPluginStatus(null));
+  }, []);
+
+  const handleDownloadPlugin = async () => {
+    setPluginBusy(true);
+    setPluginError(null);
+    setPluginMessage("در حال دانلود و نصب چاووش‌خوان...");
+    try {
+      const status = await downloadChavoshKhanPlugin(pluginUrl);
+      setPluginStatus(status);
+      setPluginMessage("چاووش‌خوان با موفقیت نصب شد.");
+    } catch (err) {
+      setPluginError(err instanceof Error ? err.message : String(err));
+      setPluginMessage(null);
+    } finally {
+      setPluginBusy(false);
+    }
+  };
+
+  const handleImportPlugin = async () => {
+    setPluginError(null);
+    setPluginMessage(null);
+    try {
+      const selected = await open({
+        multiple: false,
+        title: "انتخاب فایل یا پوشه افزونه چاووش‌خوان",
+      });
+      if (!selected || Array.isArray(selected)) return;
+      setPluginBusy(true);
+      setPluginMessage("در حال نصب از فایل محلی...");
+      const status = await installChavoshKhanFromPath(selected);
+      setPluginStatus(status);
+      setPluginMessage("فایل افزونه با موفقیت وارد شد.");
+    } catch (err) {
+      setPluginError(err instanceof Error ? err.message : String(err));
+      setPluginMessage(null);
+    } finally {
+      setPluginBusy(false);
+    }
+  };
 
   const currentTheme =
     SARV_THEMES.find((t) => t.id === settings.theme) || SARV_THEMES[0];
@@ -396,6 +462,99 @@ export function SettingsModal() {
             </div>
           </section>
 
+          {/* Plugins Section - Chavosh-Khan */}
+          <section className="space-y-3 pt-4 border-t border-base-content/10">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Puzzle
+                  size={14}
+                  style={{ color: "var(--primary, var(--theme-color-primary, #0066a4))" }}
+                />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-base-content/85">
+                  Plugins / افزونه‌ها
+                </h3>
+              </div>
+              <span className="text-[11px] font-bold text-neutral">
+                {pluginStatus?.installed && pluginStatus?.model_installed
+                  ? "Installed / نصب شده"
+                  : pluginStatus?.installed
+                  ? "Binary only / فقط باینری"
+                  : "Not installed / نصب نشده"}
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-base-content/[0.03] border border-base-content/[0.08] space-y-3">
+              <div>
+                <div className="text-xs font-bold text-base-content">
+                  Chavosh-Khan (چاووش‌خوان)
+                </div>
+                <div className="text-[11px] text-neutral mt-0.5">
+                  Offline AI lyrics generator (.lrc) powered by Shenava ONNX / تولید آفلاین متن همگام‌سازی‌شده با مدل سبک شنوا
+                </div>
+              </div>
+
+              <input
+                type="text"
+                dir="ltr"
+                value={pluginUrl}
+                onChange={(e) => setPluginUrl(e.target.value)}
+                placeholder="https://github.com/.../chavosh-khan.zip"
+                className="input input-primary w-full text-[11px] h-8 px-2.5 rounded-lg bg-base-content/[0.06] border border-base-content/10 font-mono"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <SarvButton
+                  variant="primary"
+                  size="sm"
+                  onClick={handleDownloadPlugin}
+                  disabled={pluginBusy || !isTauri()}
+                  icon={
+                    pluginBusy ? (
+                      <RotateCw size={12} className="animate-spin" />
+                    ) : (
+                      <Download size={12} />
+                    )
+                  }
+                >
+                  Download from GitHub / دانلود
+                </SarvButton>
+
+                <SarvButton
+                  variant="soft"
+                  styleType="soft"
+                  size="sm"
+                  onClick={handleImportPlugin}
+                  disabled={pluginBusy || !isTauri()}
+                  icon={<FolderOpen size={12} />}
+                >
+                  Import Manually / وارد کردن دستی
+                </SarvButton>
+              </div>
+
+              {pluginMessage && (
+                <p className="text-[11px] text-emerald-400">{pluginMessage}</p>
+              )}
+              {pluginError && (
+                <p className="text-[11px] text-red-400">{pluginError}</p>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-base-content/10">
+                <div className="min-w-0 pr-3">
+                  <div className="text-xs font-bold text-base-content">
+                    Embed lyrics into audio file / جاسازی لیریک در فایل آهنگ
+                  </div>
+                  <div className="text-[11px] text-neutral mt-0.5">
+                    Falls back to saving a .lrc file next to the track / در صورت خطا، فایل .lrc کنار آهنگ ذخیره می‌شود
+                  </div>
+                </div>
+                <SarvSwitch
+                  checked={settings.embedGeneratedLyrics ?? true}
+                  onChange={(val) => updateSettings({ embedGeneratedLyrics: val })}
+                />
+              </div>
+            </div>
+          </section>
+
           {/* About & Developer Section */}
           <section className="space-y-3 pt-2 border-t border-base-content/10">
             <div className="flex items-center gap-2">
@@ -425,7 +584,7 @@ export function SettingsModal() {
                 </div>
 
                 <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-base-content/[0.08] text-base-content">
-                  v1.0.0
+                  v1.1.0
                 </span>
               </div>
 
