@@ -92,6 +92,7 @@ interface PlayerState {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
+  seekRequest: { time: number; id: number } | null;
   volume: number;
   shuffle: boolean;
   shuffleQueue: Track[] | null;
@@ -232,6 +233,7 @@ export const usePlayerStore = create<PlayerState>()(
       isPlaying: false,
       currentTime: 0,
       duration: 0,
+      seekRequest: null,
       volume: 0.85,
       shuffle: false,
       shuffleQueue: null,
@@ -377,7 +379,15 @@ export const usePlayerStore = create<PlayerState>()(
         set({ queueIndex: prevIdx, currentTime: 0, isPlaying: true, currentLyrics: null });
       },
 
-      seek: (time) => set({ currentTime: time }),
+      seek: (time) =>
+        set((s) => {
+          const maxTime = s.duration > 0.25 ? s.duration - 0.15 : Math.max(0, time);
+          const clamped = Number.isFinite(time) ? Math.max(0, Math.min(time, maxTime)) : 0;
+          return {
+            currentTime: clamped,
+            seekRequest: { time: clamped, id: (s.seekRequest?.id ?? 0) + 1 },
+          };
+        }),
       setVolume: (v) => set({ volume: Math.max(0, Math.min(1, v)) }),
       setCurrentTime: (t) => set({ currentTime: t }),
       setDuration: (d) => set({ duration: d }),

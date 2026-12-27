@@ -12,8 +12,9 @@ use symphonia::core::probe::Hint;
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 
 /// Decode any supported audio file (MP3, FLAC, WAV, OGG, M4A/AAC),
-/// downmix to mono f32 normalized in [-1.0, 1.0], resample to 16 kHz,
-/// and apply a lightweight 300Hz–3400Hz vocal-range bandpass filter.
+/// downmix to mono f32 normalized in [-1.0, 1.0], resample cleanly to 16 kHz,
+/// remove sub-bass rumble (<80Hz) while preserving full vocal bandwidth (up to 8kHz),
+/// and normalize loudness so quiet passages are not lost.
 pub fn decode_and_prepare(path: &Path) -> Result<Vec<f32>, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open audio file: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -107,17 +108,19 @@ pub fn decode_and_prepare(path: &Path) -> Result<Vec<f32>, String> {
         mono_samples
     };
 
-    Ok(apply_vocal_bandpass(resampled, TARGET_SAMPLE_RATE as f32))
+    let filtered = apply_gentle_highpass(resampled, TARGET_SAMPLE_RATE as f32, 80.0);
+    Ok(normalize_audio(filtered))
 }
 
 fn resample_mono(input: &[f32], src_rate: u32, dst_rate: u32) -> Result<Vec<f32>, String> {
     let chunk_size = 1024;
-    let mut resampler = FftFixedIn::<f32>::new(src_rate as usize, dst_rate as usize, chunk_size, 2, 1)
-        .map_err(|e| format!("Failed to create resampler: {e}"))?;
+    let mut resampler =
+        FftFixedIn::<f32>::new(src_rate as usize, dst_rate as usize, chunk_size, 2, 1)
+            .map_err(|e| format!("Failed to create resampler: {e}"))?;
 
-    let mut output = Vec::with_capacity(
-        ((input.len() as u64 * dst_rate as u64) / src_rate as u64) as usize + chunk_size,
-    );
+    let delay = resampler.output_delay();
+    let expected_len = ((input.len() as u64 * dst_rate as u64) / src_rate as u64) as usize;
+    let mut output = Vec::with_capacity(expected_len + delay + chunk_size);
 
     let mut pos = 0;
     while pos < input.len() {
@@ -135,7 +138,22 @@ fn resample_mono(input: &[f32], src_rate: u32, dst_rate: u32) -> Result<Vec<f32>
         pos += chunk_size;
     }
 
-    let expected_len = ((input.len() as u64 * dst_rate as u64) / src_rate as u64) as usize;
+    // Flush internal FFT delay so the end of the track is preserved
+    let zeros = vec![0.0f32; chunk_size];
+    while output.len() < expected_len + delay {
+        let res = resampler
+            .process(&[zeros.clone()], None)
+            .map_err(|e| format!("Resampling flush failed: {e}"))?;
+        if let Some(ch0) = res.first() {
+            output.extend_from_slice(ch0);
+        } else {
+            break;
+        }
+    }
+
+    if output.len() > delay {
+        output.drain(0..delay);
+    }
     if output.len() > expected_len {
         output.truncate(expected_len);
     }
@@ -143,21 +161,43 @@ fn resample_mono(input: &[f32], src_rate: u32, dst_rate: u32) -> Result<Vec<f32>
     Ok(output)
 }
 
-/// Lightweight 2nd-order Butterworth high-pass (300Hz) + low-pass (3400Hz)
-/// to emphasize vocal frequencies and attenuate bass/cymbal energy.
-fn apply_vocal_bandpass(mut samples: Vec<f32>, sample_rate: f32) -> Vec<f32> {
-    let hp = Biquad::highpass(sample_rate, 300.0, 0.7071);
-    let lp = Biquad::lowpass(sample_rate, 3400.0, 0.7071);
-
-    let mut hp_state = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    let mut lp_state = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-
+/// Gentle 2nd-order Butterworth high-pass at 80Hz to remove DC offset and heavy
+/// sub-bass kick rumble without harming male/female vocal fundamentals or sibilants.
+fn apply_gentle_highpass(mut samples: Vec<f32>, sample_rate: f32, cutoff_hz: f32) -> Vec<f32> {
+    let hp = Biquad::highpass(sample_rate, cutoff_hz, 0.7071);
+    let mut state = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
     for s in &mut samples {
-        let y1 = hp.process(*s, &mut hp_state);
-        let y2 = lp.process(y1, &mut lp_state);
-        *s = y2.clamp(-1.0, 1.0);
+        *s = hp.process(*s, &mut state).clamp(-1.0, 1.0);
     }
+    samples
+}
 
+/// Normalize peak/RMS loudness gently so soft tracks reach a clean ASR level.
+pub fn normalize_audio(mut samples: Vec<f32>) -> Vec<f32> {
+    if samples.is_empty() {
+        return samples;
+    }
+    let peak = samples
+        .iter()
+        .fold(0.0f32, |acc, &s| acc.max(s.abs()));
+    if peak < 1e-5 {
+        return samples;
+    }
+    let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+    let target_rms = 0.14f32;
+    let rms_gain = if rms > 1e-5 {
+        (target_rms / rms).clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    let max_safe_gain = 0.95 / peak;
+    let gain = rms_gain.min(max_safe_gain);
+
+    if (gain - 1.0).abs() > 0.02 {
+        for s in &mut samples {
+            *s = (*s * gain).clamp(-1.0, 1.0);
+        }
+    }
     samples
 }
 
@@ -178,27 +218,6 @@ impl Biquad {
         let b0 = (1.0 + cos_w) * 0.5;
         let b1 = -(1.0 + cos_w);
         let b2 = (1.0 + cos_w) * 0.5;
-        let a0 = 1.0 + alpha;
-        let a1 = -2.0 * cos_w;
-        let a2 = 1.0 - alpha;
-
-        Self {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b2 / a0,
-            a1: a1 / a0,
-            a2: a2 / a0,
-        }
-    }
-
-    fn lowpass(fs: f32, f0: f32, q: f32) -> Self {
-        let omega = 2.0 * std::f32::consts::PI * f0 / fs;
-        let cos_w = omega.cos();
-        let alpha = omega.sin() / (2.0 * q);
-
-        let b0 = (1.0 - cos_w) * 0.5;
-        let b1 = 1.0 - cos_w;
-        let b2 = (1.0 - cos_w) * 0.5;
         let a0 = 1.0 + alpha;
         let a1 = -2.0 * cos_w;
         let a2 = 1.0 - alpha;

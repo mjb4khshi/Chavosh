@@ -44,6 +44,12 @@
   "plugins": {
     "fs": {
       "requireLiteralLeadingDot": false
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCNjMzODE0OUVBRDBFREEKUldUYURxMmVGRGhqbTR0UkluNi9JTzlsYWpLcFd1cFhibWdRL3BvcDR1ZjlTeVl0MURRZGkrWEoK",
+      "endpoints": [
+        "https://github.com/mjb4khshi/Chavosh/releases/latest/download/latest.json"
+      ]
     }
   }
 }

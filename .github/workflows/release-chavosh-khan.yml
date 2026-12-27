@@ -26,15 +26,15 @@ jobs:
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             bin_name: chavosh-khan.exe
-            archive_name: chavosh-khan-windows-x64.zip
+            slug: windows-x64
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             bin_name: chavosh-khan
-            archive_name: chavosh-khan-linux-x64.zip
+            slug: linux-x64
           - platform: macos-latest
             target: aarch64-apple-darwin
             bin_name: chavosh-khan
-            archive_name: chavosh-khan-macos-arm64.zip
+            slug: macos-arm64
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -55,30 +55,57 @@ jobs:
         working-directory: plugins/chavosh-khan
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package binary + Shenava-Rizeh v1.6 int8 model (Windows)
+      - name: Package Lite (int8) & Pro (FP32) archives (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist-plugin | Out-Null
-          Copy-Item "plugins/chavosh-khan/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist-plugin/"
-          foreach ($f in @("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")) {
-            Write-Host "Downloading $f..."
-            Invoke-WebRequest -Uri "${{ env.HF_MODEL_BASE }}/$f" -OutFile "dist-plugin/$f"
-          }
-          Compress-Archive -Path "dist-plugin/*" -DestinationPath "${{ matrix.archive_name }}" -Force
+          $bin = "plugins/chavosh-khan/target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
 
-      - name: Package binary + Shenava-Rizeh v1.6 int8 model (Unix)
+          # Lite (int8 ~67MB)
+          New-Item -ItemType Directory -Force -Path dist-lite | Out-Null
+          Copy-Item $bin "dist-lite/"
+          foreach ($f in @("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")) {
+            Write-Host "Downloading Lite $f..."
+            Invoke-WebRequest -Uri "${{ env.HF_MODEL_BASE }}/$f" -OutFile "dist-lite/$f"
+          }
+          Compress-Archive -Path "dist-lite/*" -DestinationPath "chavosh-khan-${{ matrix.slug }}-lite.zip" -Force
+
+          # Pro (FP32 ~234MB)
+          New-Item -ItemType Directory -Force -Path dist-pro | Out-Null
+          Copy-Item $bin "dist-pro/"
+          Copy-Item "dist-lite/tokens.txt" "dist-pro/"
+          foreach ($f in @("encoder.onnx", "decoder.onnx", "joiner.onnx")) {
+            Write-Host "Downloading Pro $f..."
+            Invoke-WebRequest -Uri "${{ env.HF_MODEL_BASE }}/$f" -OutFile "dist-pro/$f"
+          }
+          Compress-Archive -Path "dist-pro/*" -DestinationPath "chavosh-khan-${{ matrix.slug }}-pro.zip" -Force
+
+      - name: Package Lite (int8) & Pro (FP32) archives (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          mkdir -p dist-plugin
-          cp "plugins/chavosh-khan/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist-plugin/${{ matrix.bin_name }}"
-          chmod +x "dist-plugin/${{ matrix.bin_name }}"
+          BIN="plugins/chavosh-khan/target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
+
+          # Lite (int8 ~67MB)
+          mkdir -p dist-lite
+          cp "$BIN" "dist-lite/${{ matrix.bin_name }}"
+          chmod +x "dist-lite/${{ matrix.bin_name }}"
           for f in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt; do
-            echo "Downloading $f..."
-            curl -fL "${{ env.HF_MODEL_BASE }}/$f" -o "dist-plugin/$f"
+            echo "Downloading Lite $f..."
+            curl -fL "${{ env.HF_MODEL_BASE }}/$f" -o "dist-lite/$f"
           done
-          (cd dist-plugin && zip -r "../${{ matrix.archive_name }}" .)
+          (cd dist-lite && zip -r "../chavosh-khan-${{ matrix.slug }}-lite.zip" .)
+
+          # Pro (FP32 ~234MB)
+          mkdir -p dist-pro
+          cp "$BIN" "dist-pro/${{ matrix.bin_name }}"
+          chmod +x "dist-pro/${{ matrix.bin_name }}"
+          cp "dist-lite/tokens.txt" "dist-pro/tokens.txt"
+          for f in encoder.onnx decoder.onnx joiner.onnx; do
+            echo "Downloading Pro $f..."
+            curl -fL "${{ env.HF_MODEL_BASE }}/$f" -o "dist-pro/$f"
+          done
+          (cd dist-pro && zip -r "../chavosh-khan-${{ matrix.slug }}-pro.zip" .)
 
       - name: Determine release tag
         id: release_tag
@@ -90,8 +117,10 @@ jobs:
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload archive to GitHub Release
+      - name: Upload Lite & Pro archives to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_tag.outputs.tag }}
-          files: ${{ matrix.archive_name }}
+          files: |
+            chavosh-khan-${{ matrix.slug }}-lite.zip
+            chavosh-khan-${{ matrix.slug }}-pro.zip

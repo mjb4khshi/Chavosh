@@ -74,6 +74,7 @@ export function useAudioPlayer() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const volume = usePlayerStore((s) => s.volume);
   const currentTime = usePlayerStore((s) => s.currentTime);
+  const seekRequest = usePlayerStore((s) => s.seekRequest);
   const settings = usePlayerStore((s) => s.settings);
   const coverCache = usePlayerStore((s) => s.coverCache);
   const setCoverCache = usePlayerStore((s) => s.setCoverCache);
@@ -462,14 +463,43 @@ export function useAudioPlayer() {
     }
   }, [volume]);
 
-  // Seek
+  // Explicit Seek (handles lyric clicks, progress bar drags, and keyboard jumps reliably)
+  useEffect(() => {
+    if (!seekRequest || skipSeekSyncRef.current || isCrossfadingRef.current) return;
+    const activeAudio = activeDeckRef.current === "A" ? audioARef.current : audioBRef.current;
+    if (!activeAudio) return;
+
+    const maxTime =
+      Number.isFinite(activeAudio.duration) && activeAudio.duration > 0.25
+        ? activeAudio.duration - 0.15
+        : seekRequest.time;
+    const target = Math.max(0, Math.min(seekRequest.time, maxTime));
+
+    try {
+      activeAudio.currentTime = target;
+      if (store.getState().isPlaying && activeAudio.paused) {
+        activeAudio.play().catch(() => {});
+      }
+    } catch {
+      // Ignore transient InvalidStateError while media is still loading
+    }
+  }, [seekRequest]);
+
+  // Fallback Seek sync for external currentTime mutations
   useEffect(() => {
     if (skipSeekSyncRef.current || isCrossfadingRef.current) return;
     const activeAudio = activeDeckRef.current === "A" ? audioARef.current : audioBRef.current;
     if (!activeAudio) return;
     const diff = Math.abs(activeAudio.currentTime - currentTime);
     if (diff > 1.5) {
-      activeAudio.currentTime = currentTime;
+      const maxTime =
+        Number.isFinite(activeAudio.duration) && activeAudio.duration > 0.25
+          ? activeAudio.duration - 0.15
+          : currentTime;
+      activeAudio.currentTime = Math.max(0, Math.min(currentTime, maxTime));
+      if (store.getState().isPlaying && activeAudio.paused) {
+        activeAudio.play().catch(() => {});
+      }
     }
   }, [currentTime]);
 

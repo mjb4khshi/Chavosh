@@ -17,6 +17,8 @@ import { findActiveLyricIndex, parseLrc, type LyricsData } from "../utils/lyrics
 import {
   extractCleanMetadata,
   saveLyricsToCache,
+  saveLyricsVariant,
+  getSavedLyricsVariant,
   fetchYouTubeCaptions,
   checkChavoshKhanPlugin,
   generateLyricsWithChavoshKhan,
@@ -54,14 +56,34 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [aiProgress, setAiProgress] = useState<LyricsGenProgress | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [standardVariant, setStandardVariant] = useState<LyricsData | null>(null);
+  const [aiVariant, setAiVariant] = useState<LyricsData | null>(null);
 
-  // Auto-sync search query with current track
+  // Auto-sync search query and saved lyric variants with current track
   useEffect(() => {
     if (currentTrack) {
       const { cleanTitle, cleanArtist } = extractCleanMetadata(currentTrack);
       setManualQuery(cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle);
+      setAiError(null);
+      setStandardVariant(getSavedLyricsVariant(currentTrack, "standard"));
+      setAiVariant(getSavedLyricsVariant(currentTrack, "chavosh_khan"));
+    } else {
+      setStandardVariant(null);
+      setAiVariant(null);
     }
-  }, [currentTrack]);
+  }, [currentTrack?.id, currentTrack?.path]);
+
+  // Keep variant cache synced whenever currentLyrics loads
+  useEffect(() => {
+    if (!currentTrack || !currentLyrics) return;
+    if (currentLyrics.source === "chavosh_khan") {
+      setAiVariant(currentLyrics);
+      saveLyricsVariant(currentTrack, "chavosh_khan", currentLyrics);
+    } else {
+      setStandardVariant(currentLyrics);
+      saveLyricsVariant(currentTrack, "standard", currentLyrics);
+    }
+  }, [currentTrack?.id, currentTrack?.path, currentLyrics]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
@@ -247,6 +269,8 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
       const parsed = parseLrc(lrc, "chavosh_khan");
       parsed.title = currentTrack.title;
       parsed.artist = currentTrack.artist;
+      setAiVariant(parsed);
+      saveLyricsVariant(currentTrack, "chavosh_khan", parsed);
       setCurrentLyrics(parsed);
       saveLyricsToCache(currentTrack, parsed);
     } catch (err) {
@@ -280,16 +304,47 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
         onChange={handleFileUpload}
       />
 
-      {/* Discreet Minimalist Top Actions - Hidden by default, visible on hover */}
+      {/* Discreet Minimalist Top Actions - Visible on hover or when switching/generating */}
       <div
         className={`flex items-center justify-between gap-2 px-1 pb-2 shrink-0 transition-opacity duration-300 ${
-          showSearchBar
+          showSearchBar || isGeneratingAi || (standardVariant && aiVariant)
             ? "opacity-100"
             : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
         }`}
       >
         <div className="flex items-center gap-1.5 text-xs font-bold flex-wrap">
-          {currentLyrics?.synced ? (
+          {standardVariant && aiVariant ? (
+            <div className="flex items-center bg-base-content/[0.08] rounded-full p-0.5 border border-base-content/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentLyrics(standardVariant);
+                  if (currentTrack) saveLyricsToCache(currentTrack, standardVariant);
+                }}
+                className={`px-2 py-0.5 text-[10px] font-bold rounded-full cursor-pointer transition-colors ${
+                  currentLyrics?.source !== "chavosh_khan"
+                    ? "bg-[var(--primary,#00d2ff)] text-black"
+                    : "text-base-content/70 hover:text-base-content"
+                }`}
+              >
+                Original / اصلی
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentLyrics(aiVariant);
+                  if (currentTrack) saveLyricsToCache(currentTrack, aiVariant);
+                }}
+                className={`px-2 py-0.5 text-[10px] font-bold rounded-full cursor-pointer transition-colors ${
+                  currentLyrics?.source === "chavosh_khan"
+                    ? "bg-[var(--primary,#00d2ff)] text-black"
+                    : "text-base-content/70 hover:text-base-content"
+                }`}
+              >
+                چاووش‌خوان
+              </button>
+            </div>
+          ) : currentLyrics?.synced ? (
             <span
               className="flex items-center gap-1.5 text-[11px] font-bold"
               style={{ color: "var(--primary, #00d2ff)" }}
@@ -298,7 +353,7 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
                 className="w-1.5 h-1.5 rounded-full animate-pulse"
                 style={{ background: "var(--primary, #00d2ff)" }}
               />
-              Synced Karaoke
+              {currentLyrics.source === "chavosh_khan" ? "Chavosh-Khan" : "Synced Karaoke"}
             </span>
           ) : currentLyrics ? (
             <button
@@ -368,6 +423,23 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
             </button>
           </div>
 
+          {/* Generate with Chavosh-Khan (works even when lyrics already exist) */}
+          {currentTrack?.path && (
+            <button
+              type="button"
+              onClick={handleGenerateWithChavoshKhan}
+              disabled={isGeneratingAi}
+              className="w-6 h-6 rounded-full flex items-center justify-center transition-colors cursor-pointer text-base-content/65 hover:text-base-content hover:bg-base-content/10"
+              title="Generate offline lyrics with Chavosh-Khan / تولید لیریک با چاووش‌خوان"
+            >
+              {isGeneratingAi ? (
+                <RotateCw size={12} className="animate-spin text-[var(--primary,#00d2ff)]" />
+              ) : (
+                <Mic2 size={12} />
+              )}
+            </button>
+          )}
+
           {/* Force Online Sync / Replace */}
           {currentTrack && (
             <button
@@ -431,6 +503,22 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
           </button>
         </div>
       </div>
+
+      {/* Inline Chavosh-Khan Progress / Error Banner (visible when generating over existing lyrics) */}
+      {(isGeneratingAi || aiError) && currentLyrics && (
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 mb-2 rounded-xl bg-base-content/[0.06] border border-base-content/15 text-[11px] shrink-0">
+          {isGeneratingAi ? (
+            <span className="flex items-center gap-1.5 font-semibold text-base-content">
+              <RotateCw size={11} className="animate-spin text-[var(--primary,#00d2ff)]" />
+              <span>
+                Chavosh-Khan: {aiProgress?.percent ?? 0}%{aiProgress?.stage ? ` (${aiProgress.stage})` : ""}
+              </span>
+            </span>
+          ) : (
+            <span className="text-red-400 font-semibold">{aiError}</span>
+          )}
+        </div>
+      )}
 
       {/* Inline Search / Name Correction Bar */}
       {showSearchBar && (

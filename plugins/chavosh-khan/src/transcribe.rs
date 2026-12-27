@@ -1,4 +1,4 @@
-use crate::audio::TARGET_SAMPLE_RATE;
+use crate::audio::{normalize_audio, TARGET_SAMPLE_RATE};
 use sherpa_onnx::{
     OfflineModelConfig, OfflineNemoEncDecCtcModelConfig, OfflineRecognizer,
     OfflineRecognizerConfig, OfflineTransducerModelConfig,
@@ -6,8 +6,9 @@ use sherpa_onnx::{
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CHUNK_SECONDS: usize = 30;
-const CHUNK_SAMPLES: usize = CHUNK_SECONDS * TARGET_SAMPLE_RATE as usize;
+const MIN_CHUNK_SEC: usize = 12;
+const MAX_CHUNK_SEC: usize = 24;
+const RMS_WINDOW_SAMPLES: usize = (TARGET_SAMPLE_RATE as usize) / 20; // 50 ms
 
 pub enum ModelLayout {
     Transducer {
@@ -77,10 +78,16 @@ fn path_to_string(p: &Path) -> String {
 
 pub fn create_recognizer(model_dir: &Path) -> Result<OfflineRecognizer, String> {
     let layout = detect_model_layout(model_dir)?;
+    let num_threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4) as i32)
+        .unwrap_or(2);
+
     let mut model_config = OfflineModelConfig::default();
-    model_config.num_threads = 2;
+    model_config.num_threads = num_threads;
     model_config.provider = Some("cpu".to_string());
     model_config.debug = false;
+
+    let mut config = OfflineRecognizerConfig::default();
 
     match layout {
         ModelLayout::Transducer {
@@ -95,6 +102,9 @@ pub fn create_recognizer(model_dir: &Path) -> Result<OfflineRecognizer, String> 
                 joiner: Some(path_to_string(&joiner)),
             };
             model_config.tokens = Some(path_to_string(&tokens));
+            // Shenava-Rizeh Zipformer2 RNN-T performs significantly better with modified_beam_search
+            config.decoding_method = Some("modified_beam_search".to_string());
+            config.max_active_paths = 4;
         }
         ModelLayout::NemoCtc { model, tokens } => {
             model_config.nemo_ctc = OfflineNemoEncDecCtcModelConfig {
@@ -102,14 +112,59 @@ pub fn create_recognizer(model_dir: &Path) -> Result<OfflineRecognizer, String> 
             };
             model_config.model_type = Some("nemo_ctc".to_string());
             model_config.tokens = Some(path_to_string(&tokens));
+            config.decoding_method = Some("greedy_search".to_string());
         }
     }
 
-    let mut config = OfflineRecognizerConfig::default();
     config.model_config = model_config;
 
     OfflineRecognizer::create(&config)
         .ok_or_else(|| "Failed to initialize sherpa-onnx OfflineRecognizer".to_string())
+}
+
+/// Split audio into natural segments between MIN_CHUNK_SEC and MAX_CHUNK_SEC
+/// by finding the lowest-energy valley (pause/breath) in each search window.
+/// This avoids slicing sung words in half at arbitrary 30s boundaries.
+pub fn compute_adaptive_chunks(samples: &[f32]) -> Vec<(usize, usize)> {
+    let sr = TARGET_SAMPLE_RATE as usize;
+    let min_len = MIN_CHUNK_SEC * sr;
+    let max_len = MAX_CHUNK_SEC * sr;
+
+    if samples.len() <= max_len {
+        return vec![(0, samples.len())];
+    }
+
+    let mut chunks = Vec::new();
+    let mut start = 0;
+
+    while start < samples.len() {
+        let remaining = samples.len() - start;
+        if remaining <= max_len {
+            chunks.push((start, samples.len()));
+            break;
+        }
+
+        let search_start = start + min_len;
+        let search_end = (start + max_len).min(samples.len());
+        let mut best_split = (search_start + search_end) / 2;
+        let mut lowest_energy = f32::MAX;
+
+        let mut pos = search_start;
+        while pos + RMS_WINDOW_SAMPLES <= search_end {
+            let slice = &samples[pos..pos + RMS_WINDOW_SAMPLES];
+            let energy: f32 = slice.iter().map(|s| s * s).sum::<f32>() / slice.len() as f32;
+            if energy < lowest_energy {
+                lowest_energy = energy;
+                best_split = pos + RMS_WINDOW_SAMPLES / 2;
+            }
+            pos += RMS_WINDOW_SAMPLES;
+        }
+
+        chunks.push((start, best_split));
+        start = best_split;
+    }
+
+    chunks
 }
 
 pub fn transcribe_chunked<F>(
@@ -124,18 +179,23 @@ where
         return Ok((Vec::new(), Vec::new()));
     }
 
-    let total_chunks = (samples.len() + CHUNK_SAMPLES - 1) / CHUNK_SAMPLES;
+    let total_duration = samples.len() as f32 / TARGET_SAMPLE_RATE as f32;
+    let ranges = compute_adaptive_chunks(samples);
+    let total_chunks = ranges.len().max(1);
     let mut all_tokens: Vec<String> = Vec::new();
     let mut all_timestamps: Vec<f32> = Vec::new();
 
-    for (chunk_idx, chunk) in samples.chunks(CHUNK_SAMPLES).enumerate() {
-        let offset_sec = (chunk_idx * CHUNK_SAMPLES) as f32 / TARGET_SAMPLE_RATE as f32;
+    for (chunk_idx, &(start_idx, end_idx)) in ranges.iter().enumerate() {
+        let raw_chunk = &samples[start_idx..end_idx];
+        let offset_sec = start_idx as f32 / TARGET_SAMPLE_RATE as f32;
+        let chunk_dur = raw_chunk.len() as f32 / TARGET_SAMPLE_RATE as f32;
 
-        // Skip near-silent chunks to save CPU and reduce hallucinated text
-        let rms = (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt();
-        if rms >= 0.002 {
+        // Only skip true digital silence so quiet acoustic verses are preserved
+        let rms = (raw_chunk.iter().map(|s| s * s).sum::<f32>() / raw_chunk.len().max(1) as f32).sqrt();
+        if rms >= 0.0008 {
+            let norm_chunk = normalize_audio(raw_chunk.to_vec());
             let stream = recognizer.create_stream();
-            stream.accept_waveform(TARGET_SAMPLE_RATE as i32, chunk);
+            stream.accept_waveform(TARGET_SAMPLE_RATE as i32, &norm_chunk);
             recognizer.decode(&stream);
 
             if let Some(result) = stream.get_result() {
@@ -143,13 +203,12 @@ where
                 let mut chunk_ts = result.timestamps.unwrap_or_default();
 
                 if chunk_ts.len() < chunk_tokens.len() {
-                    let step = (chunk.len() as f32 / TARGET_SAMPLE_RATE as f32)
-                        / chunk_tokens.len().max(1) as f32;
+                    let step = chunk_dur / chunk_tokens.len().max(1) as f32;
                     chunk_ts = (0..chunk_tokens.len()).map(|i| i as f32 * step).collect();
                 }
 
                 for ts in &mut chunk_ts {
-                    *ts += offset_sec;
+                    *ts = (*ts + offset_sec).clamp(0.0, (total_duration - 0.1).max(0.0));
                 }
 
                 all_tokens.append(&mut chunk_tokens);

@@ -63,10 +63,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Enable updater artifacts if signing key is configured
+        id: updater_cfg
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" = "true" ]; then
+            echo 'args=--config {"bundle":{"createUpdaterArtifacts":true}}' >> "$GITHUB_OUTPUT"
+          else
+            echo 'args=' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: 'Chavosh v__VERSION__'
@@ -76,9 +90,10 @@ jobs:
             A modern, ultra-smooth desktop audio player built with **Tauri v2**, **Rust**, and **Sarv UI**.
 
             ### ✨ Highlights in v1.1:
-            - **Chavosh-Khan (چاووش‌خوان) Offline AI Lyrics Plugin**: Optional out-of-process sidecar CLI plugin system for offline Persian speech-to-text `.lrc` lyrics generation powered by the lightweight Shenava ONNX model.
+            - **Chavosh-Khan (چاووش‌خوان) Offline AI Lyrics Plugin**: Optional out-of-process sidecar CLI plugin system for offline Persian/English speech-to-text `.lrc` lyrics generation powered by Shenava-Rizeh v1.6 (available in both **Lite int8** and **High Accuracy FP32** editions).
             - **Cross-Platform Builds**: Official builds for **Windows (x64)**, **Linux (Ubuntu 22.04+)**, and **macOS (Universal Binary — Apple Silicon & Intel)**.
-            - **Karaoke Synced Lyrics**: Real-time synchronized karaoke lyrics with `.lrc` parsing, embedded tag extraction, and automatic search across LRCLIB and YouTube Captions.
+            - **In-App Updater**: Check, download, and install future Chavosh updates directly from Settings.
+            - **Karaoke Synced Lyrics**: Real-time synchronized karaoke lyrics with `.lrc` parsing, embedded tag extraction, LRCLIB/YouTube Captions, and source switching between original and Chavosh-Khan lyrics.
             - **Audiophile Liquid Wave Equalizer & Beat Pulse**: Dynamic 64-band FFT undulating wave ribbon closely hugging the vinyl rim.
             - **Dual-Deck Gapless Crossfade**: Seamless DJ-grade transitions between tracks.
 
@@ -86,7 +101,7 @@ jobs:
             - **Windows**: `.exe` (NSIS Setup Installer) / `.msi`
             - **Linux**: `.AppImage` / `.deb` / `.rpm`
             - **macOS**: Universal `.dmg` (Apple Silicon + Intel)
-            - **Optional Plugin**: Download **Chavosh-Khan** separately and install it from *Settings → افزونه‌ها (Plugins)*.
+            - **Optional Plugin**: Download **Chavosh-Khan** (`-pro.zip` or `-lite.zip`) directly from *Settings → Plugins / افزونه‌ها*.
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.updater_cfg.outputs.args }}

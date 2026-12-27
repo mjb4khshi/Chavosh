@@ -22,16 +22,20 @@ const BINARY_NAME: &str = "chavosh-khan.exe";
 const BINARY_NAME: &str = "chavosh-khan";
 
 #[cfg(target_os = "windows")]
-const DEFAULT_ARCHIVE_NAME: &str = "chavosh-khan-windows-x64.zip";
+const PLATFORM_SLUG: &str = "windows-x64";
 #[cfg(target_os = "linux")]
-const DEFAULT_ARCHIVE_NAME: &str = "chavosh-khan-linux-x64.zip";
+const PLATFORM_SLUG: &str = "linux-x64";
 #[cfg(target_os = "macos")]
-const DEFAULT_ARCHIVE_NAME: &str = "chavosh-khan-macos-arm64.zip";
+const PLATFORM_SLUG: &str = "macos-arm64";
 
-const DEFAULT_RELEASE_BASE: &str = "https://github.com/mjb4khshi/Chavosh/releases/download/v1.1.0";
+const DEFAULT_RELEASE_BASE: &str = "https://github.com/mjb4khshi/Chavosh/releases/latest/download";
 
-pub fn default_download_url() -> String {
-    format!("{DEFAULT_RELEASE_BASE}/{DEFAULT_ARCHIVE_NAME}")
+pub fn default_download_url_lite() -> String {
+    format!("{DEFAULT_RELEASE_BASE}/chavosh-khan-{PLATFORM_SLUG}-lite.zip")
+}
+
+pub fn default_download_url_pro() -> String {
+    format!("{DEFAULT_RELEASE_BASE}/chavosh-khan-{PLATFORM_SLUG}-pro.zip")
 }
 
 #[cfg(target_os = "windows")]
@@ -41,8 +45,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct PluginStatus {
     pub installed: bool,
     pub model_installed: bool,
+    pub model_edition: Option<String>,
     pub path: Option<String>,
     pub default_url: String,
+    pub default_url_lite: String,
+    pub default_url_pro: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,21 +92,59 @@ fn has_model_files(dir: &Path) -> bool {
     false
 }
 
+fn detect_model_edition(dir: &Path) -> Option<String> {
+    if !dir.is_dir() {
+        return None;
+    }
+    if dir.join("encoder.onnx").is_file() {
+        return Some("pro".to_string());
+    }
+    if dir.join("encoder.int8.onnx").is_file() {
+        return Some("lite".to_string());
+    }
+    if dir.join("model.onnx").is_file() {
+        return Some("custom".to_string());
+    }
+    None
+}
+
+fn clean_old_model_files(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("onnx"))
+                    .unwrap_or(false)
+            {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
 fn inspect_plugin_dir(dir: &Path) -> PluginStatus {
     let bin_path = dir.join(BINARY_NAME);
     let installed = bin_path.is_file();
     let model_installed = has_model_files(dir);
+    let model_edition = detect_model_edition(dir);
     let path = if dir.exists() {
         Some(dir.to_string_lossy().to_string())
     } else {
         None
     };
 
+    let default_url_lite = default_download_url_lite();
+    let default_url_pro = default_download_url_pro();
     PluginStatus {
         installed,
         model_installed,
+        model_edition,
         path,
-        default_url: default_download_url(),
+        default_url: default_url_lite.clone(),
+        default_url_lite,
+        default_url_pro,
     }
 }
 
@@ -284,8 +329,10 @@ pub async fn install_chavosh_khan_from_path(
                 .to_lowercase();
 
             if file_name.ends_with(".zip") {
+                clean_old_model_files(&dest_dir);
                 extract_zip_archive(&src, &dest_dir)?;
             } else if file_name.ends_with(".tar.gz") || file_name.ends_with(".tgz") {
+                clean_old_model_files(&dest_dir);
                 extract_tar_gz_archive(&src, &dest_dir)?;
             } else {
                 let target_name = src
@@ -312,7 +359,7 @@ pub async fn download_chavosh_khan_plugin(
     tauri::async_runtime::spawn_blocking(move || {
         let trimmed_url = url.trim();
         let target_url = if trimmed_url.is_empty() {
-            default_download_url()
+            default_download_url_lite()
         } else {
             trimmed_url.to_string()
         };
@@ -356,6 +403,7 @@ pub async fn download_chavosh_khan_plugin(
                 .map_err(|e| format!("Failed to flush downloaded archive: {e}"))?;
         }
 
+        clean_old_model_files(&dest_dir);
         let extract_result = if is_tar_gz {
             extract_tar_gz_archive(&temp_path, &dest_dir)
         } else {

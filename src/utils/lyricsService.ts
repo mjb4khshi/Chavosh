@@ -4,11 +4,16 @@ import { type Track } from "../stores/playerStore";
 import { isTauri } from "./browserAudio";
 import { parseLrc, type LyricsData } from "./lyrics";
 
+export type ChavoshKhanEdition = "lite" | "pro";
+
 export interface PluginStatus {
   installed: boolean;
   model_installed: boolean;
+  model_edition?: string | null;
   path: string | null;
   default_url?: string;
+  default_url_lite?: string;
+  default_url_pro?: string;
 }
 
 export interface LyricsGenProgress {
@@ -16,24 +21,33 @@ export interface LyricsGenProgress {
   stage: string;
 }
 
-function getDefaultArchiveName(): string {
+function getPlatformSlug(): string {
   if (typeof navigator !== "undefined") {
     const ua = navigator.userAgent.toLowerCase();
-    if (ua.includes("mac")) return "chavosh-khan-macos-arm64.zip";
-    if (ua.includes("linux")) return "chavosh-khan-linux-x64.zip";
+    if (ua.includes("mac")) return "macos-arm64";
+    if (ua.includes("linux")) return "linux-x64";
   }
-  return "chavosh-khan-windows-x64.zip";
+  return "windows-x64";
 }
 
-export const CHAVOSH_KHAN_DEFAULT_RELEASE_URL = `https://github.com/mjb4khshi/Chavosh/releases/download/v1.1.0/${getDefaultArchiveName()}`;
+export function getChavoshKhanReleaseUrl(
+  edition: ChavoshKhanEdition = "lite"
+): string {
+  return `https://github.com/mjb4khshi/Chavosh/releases/latest/download/chavosh-khan-${getPlatformSlug()}-${edition}.zip`;
+}
+
+export const CHAVOSH_KHAN_DEFAULT_RELEASE_URL = getChavoshKhanReleaseUrl("lite");
 
 export async function checkChavoshKhanPlugin(): Promise<PluginStatus> {
   if (!isTauri()) {
     return {
       installed: false,
       model_installed: false,
+      model_edition: null,
       path: null,
-      default_url: CHAVOSH_KHAN_DEFAULT_RELEASE_URL,
+      default_url: getChavoshKhanReleaseUrl("lite"),
+      default_url_lite: getChavoshKhanReleaseUrl("lite"),
+      default_url_pro: getChavoshKhanReleaseUrl("pro"),
     };
   }
   return invoke<PluginStatus>("check_chavosh_khan_plugin");
@@ -153,6 +167,46 @@ const SAMPLE_TRACK_LYRICS: Record<string, string> = {
 const memoryLyricsCache = new Map<string, LyricsData>();
 
 const PERSISTENT_LYRICS_STORAGE_PREFIX = "chavosh_lrc_";
+const VARIANT_LYRICS_STORAGE_PREFIX = "chavosh_lrc_var_";
+
+export type LyricsVariantKey = "standard" | "chavosh_khan";
+
+export function getSavedLyricsVariant(
+  track: Track,
+  variant: LyricsVariantKey
+): LyricsData | null {
+  const key = getLyricsCacheKey(track);
+  try {
+    const raw = localStorage.getItem(
+      `${VARIANT_LYRICS_STORAGE_PREFIX}${variant}_${key}`
+    );
+    if (raw) {
+      const parsed: LyricsData = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.lines)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage parse error
+  }
+  return null;
+}
+
+export function saveLyricsVariant(
+  track: Track,
+  variant: LyricsVariantKey,
+  lyrics: LyricsData
+) {
+  const key = getLyricsCacheKey(track);
+  try {
+    localStorage.setItem(
+      `${VARIANT_LYRICS_STORAGE_PREFIX}${variant}_${key}`,
+      JSON.stringify(lyrics)
+    );
+  } catch {
+    // Ignore storage quota error
+  }
+}
 
 /**
  * Returns a stable unique identifier for a track for persistent lyrics caching

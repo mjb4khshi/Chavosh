@@ -1,13 +1,16 @@
 import React, { useState, useRef, useEffect } from "react";
-import { X, Check, Palette, Sliders, Zap, Pin, Sparkles, Monitor, ChevronDown, Disc, Info, User, Github, ExternalLink, Puzzle, Download, FolderOpen, RotateCw } from "lucide-react";
+import { X, Check, Palette, Sliders, Zap, Pin, Sparkles, Monitor, ChevronDown, Disc, Info, User, Github, ExternalLink, Puzzle, Download, FolderOpen, RotateCw, RefreshCw } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { check as checkAppUpdate, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { usePlayerStore } from "../stores/playerStore";
 import { setAlwaysOnTop } from "../utils/window";
 import {
   checkChavoshKhanPlugin,
   downloadChavoshKhanPlugin,
   installChavoshKhanFromPath,
-  CHAVOSH_KHAN_DEFAULT_RELEASE_URL,
+  getChavoshKhanReleaseUrl,
+  type ChavoshKhanEdition,
   type PluginStatus,
 } from "../utils/lyricsService";
 import { isTauri } from "../utils/browserAudio";
@@ -82,22 +85,99 @@ export function SettingsModal() {
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const [pluginStatus, setPluginStatus] = useState<PluginStatus | null>(null);
+  const [pluginEdition, setPluginEdition] = useState<ChavoshKhanEdition>("pro");
   const [pluginBusy, setPluginBusy] = useState(false);
   const [pluginMessage, setPluginMessage] = useState<string | null>(null);
   const [pluginError, setPluginError] = useState<string | null>(null);
-  const [pluginUrl, setPluginUrl] = useState(CHAVOSH_KHAN_DEFAULT_RELEASE_URL);
+  const [pluginUrl, setPluginUrl] = useState(() => getChavoshKhanReleaseUrl("pro"));
+
+  // In-app auto-updater state
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isTauri()) return;
     checkChavoshKhanPlugin()
       .then((status) => {
         setPluginStatus(status);
-        if (status.default_url) {
-          setPluginUrl(status.default_url);
-        }
+        const preferred: ChavoshKhanEdition =
+          status.model_edition === "lite" ? "lite" : "pro";
+        setPluginEdition(preferred);
+        const url =
+          preferred === "pro"
+            ? status.default_url_pro || getChavoshKhanReleaseUrl("pro")
+            : status.default_url_lite || getChavoshKhanReleaseUrl("lite");
+        setPluginUrl(url);
       })
       .catch(() => setPluginStatus(null));
   }, []);
+
+  const handleSelectEdition = (edition: ChavoshKhanEdition) => {
+    setPluginEdition(edition);
+    const url =
+      edition === "pro"
+        ? pluginStatus?.default_url_pro || getChavoshKhanReleaseUrl("pro")
+        : pluginStatus?.default_url_lite || getChavoshKhanReleaseUrl("lite");
+    setPluginUrl(url);
+  };
+
+  const handleCheckForUpdates = async () => {
+    if (!isTauri() || updateChecking) return;
+    setUpdateChecking(true);
+    setUpdateError(null);
+    setUpdateStatusMsg(null);
+    try {
+      const update = await checkAppUpdate();
+      if (update) {
+        setAvailableUpdate(update);
+        setUpdateStatusMsg(
+          `New version v${update.version} is available! / نسخه جدید v${update.version} آماده است.`
+        );
+      } else {
+        setAvailableUpdate(null);
+        setUpdateStatusMsg("You are on the latest version. / آخرین نسخه نصب است.");
+      }
+    } catch (err) {
+      setUpdateError(
+        err instanceof Error ? err.message : "Failed to check for updates."
+      );
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!availableUpdate || updateInstalling) return;
+    setUpdateInstalling(true);
+    setUpdateError(null);
+    setUpdateStatusMsg("Downloading update... / در حال دانلود آپدیت...");
+    try {
+      let downloaded = 0;
+      let total = 0;
+      await availableUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total > 0) {
+            const pct = Math.min(100, Math.round((downloaded / total) * 100));
+            setUpdateStatusMsg(`Downloading update... ${pct}%`);
+          }
+        } else if (event.event === "Finished") {
+          setUpdateStatusMsg("Installing & restarting... / در حال نصب و راه‌اندازی مجدد...");
+        }
+      });
+      await relaunch();
+    } catch (err) {
+      setUpdateError(
+        err instanceof Error ? err.message : "Update installation failed."
+      );
+      setUpdateInstalling(false);
+    }
+  };
 
   const handleDownloadPlugin = async () => {
     setPluginBusy(true);
@@ -476,7 +556,7 @@ export function SettingsModal() {
               </div>
               <span className="text-[11px] font-bold text-neutral">
                 {pluginStatus?.installed && pluginStatus?.model_installed
-                  ? "Installed / نصب شده"
+                  ? `Installed (${pluginStatus.model_edition === "pro" ? "FP32 Pro" : pluginStatus.model_edition === "lite" ? "int8 Lite" : "Custom"}) / نصب شده`
                   : pluginStatus?.installed
                   ? "Binary only / فقط باینری"
                   : "Not installed / نصب نشده"}
@@ -489,8 +569,39 @@ export function SettingsModal() {
                   Chavosh-Khan (چاووش‌خوان)
                 </div>
                 <div className="text-[11px] text-neutral mt-0.5">
-                  Offline AI lyrics generator (.lrc) powered by Shenava ONNX / تولید آفلاین متن همگام‌سازی‌شده با مدل سبک شنوا
+                  Offline AI lyrics generator (.lrc) powered by Shenava-Rizeh v1.6 / تولید آفلاین متن همگام‌سازی‌شده
                 </div>
+              </div>
+
+              {/* Model Edition Selector: Lite (int8) vs Pro (FP32) */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectEdition("lite")}
+                  disabled={pluginBusy}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    pluginEdition === "lite"
+                      ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
+                      : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
+                  }`}
+                >
+                  <div className="text-xs font-bold text-base-content">Lite (int8)</div>
+                  <div className="text-[10px] text-neutral mt-0.5">~67 MB · سبک و سریع</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectEdition("pro")}
+                  disabled={pluginBusy}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    pluginEdition === "pro"
+                      ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
+                      : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
+                  }`}
+                >
+                  <div className="text-xs font-bold text-base-content">High Accuracy (FP32)</div>
+                  <div className="text-[10px] text-neutral mt-0.5">~234 MB · دقت بالاتر روی موزیک</div>
+                </button>
               </div>
 
               <input
@@ -587,6 +698,60 @@ export function SettingsModal() {
                   v1.1.0
                 </span>
               </div>
+
+              {/* In-App Updater */}
+              {isTauri() && (
+                <div className="pt-2 border-t border-base-content/5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-neutral">
+                      App Updates / بروزرسانی برنامه
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {availableUpdate ? (
+                        <SarvButton
+                          variant="primary"
+                          size="xs"
+                          onClick={handleInstallUpdate}
+                          disabled={updateInstalling}
+                          icon={
+                            updateInstalling ? (
+                              <RotateCw size={11} className="animate-spin" />
+                            ) : (
+                              <Download size={11} />
+                            )
+                          }
+                        >
+                          {updateInstalling
+                            ? "Installing..."
+                            : `Install v${availableUpdate.version}`}
+                        </SarvButton>
+                      ) : (
+                        <SarvButton
+                          variant="soft"
+                          styleType="soft"
+                          size="xs"
+                          onClick={handleCheckForUpdates}
+                          disabled={updateChecking}
+                          icon={
+                            <RefreshCw
+                              size={11}
+                              className={updateChecking ? "animate-spin" : ""}
+                            />
+                          }
+                        >
+                          {updateChecking ? "Checking..." : "Check / بررسی"}
+                        </SarvButton>
+                      )}
+                    </div>
+                  </div>
+                  {updateStatusMsg && (
+                    <p className="text-[11px] text-emerald-400">{updateStatusMsg}</p>
+                  )}
+                  {updateError && (
+                    <p className="text-[11px] text-red-400">{updateError}</p>
+                  )}
+                </div>
+              )}
 
               <div className="flex items-center justify-between pt-2 border-t border-base-content/5">
                 <span className="text-[11px] text-neutral">GitHub Repository</span>
