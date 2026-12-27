@@ -265,7 +265,8 @@ export function useAudioPlayer() {
     }
 
     const src = toAudioSrc(currentTrack.path);
-    if (!activeAudio.src || !activeAudio.src.endsWith(src)) {
+    const currentBaseSrc = (activeAudio.src || "").split("?")[0];
+    if (!currentBaseSrc || !currentBaseSrc.endsWith(src)) {
       activeAudio.src = src;
     }
     activeAudio.volume = volume;
@@ -431,7 +432,8 @@ export function useAudioPlayer() {
     if (isPlaying) {
       if (currentTrack) {
         const expected = toAudioSrc(currentTrack.path);
-        if (!activeAudio.src || !activeAudio.src.endsWith(expected)) {
+        const currentBaseSrc = (activeAudio.src || "").split("?")[0];
+        if (!currentBaseSrc || !currentBaseSrc.endsWith(expected)) {
           activeAudio.src = expected;
         }
       }
@@ -464,7 +466,7 @@ export function useAudioPlayer() {
     }
   }, [volume]);
 
-  // Reload active audio deck cleanly when the underlying file on disk is rewritten (e.g. embedded lyrics)
+  // Reload active audio deck with cache-busting URL when the file on disk is rewritten (e.g. embedded lyrics)
   useEffect(() => {
     if (audioReloadToken === 0 || !currentTrack?.path) return;
     const activeAudio = activeDeckRef.current === "A" ? audioARef.current : audioBRef.current;
@@ -472,33 +474,41 @@ export function useAudioPlayer() {
 
     const savedTime = Number.isFinite(activeAudio.currentTime) ? activeAudio.currentTime : 0;
     const wasPlaying = store.getState().isPlaying;
-    const src = toAudioSrc(currentTrack.path);
+    const baseSrc = toAudioSrc(currentTrack.path);
+    const cacheBustedSrc = `${baseSrc}${baseSrc.includes("?") ? "&" : "?"}v=${Date.now()}`;
 
     skipSeekSyncRef.current = true;
-    activeAudio.pause();
-    activeAudio.src = "";
-    activeAudio.load();
-    activeAudio.src = src;
+    const safetyUnlock = window.setTimeout(() => {
+      skipSeekSyncRef.current = false;
+    }, 2500);
 
     const restore = () => {
+      window.clearTimeout(safetyUnlock);
       const maxTime =
         Number.isFinite(activeAudio.duration) && activeAudio.duration > 0.25
           ? activeAudio.duration - 0.15
           : savedTime;
-      activeAudio.currentTime = Math.max(0, Math.min(savedTime, maxTime));
+      const target = Math.max(0, Math.min(savedTime, maxTime));
+      try {
+        activeAudio.currentTime = target;
+      } catch {}
       if (wasPlaying) {
+        resumeAudioContext();
         activeAudio.play().catch(() => {});
       }
-      setTimeout(() => {
+      window.setTimeout(() => {
         skipSeekSyncRef.current = false;
       }, 250);
     };
 
-    if (activeAudio.readyState >= 1) {
-      restore();
-    } else {
-      activeAudio.addEventListener("loadedmetadata", restore, { once: true });
-    }
+    activeAudio.addEventListener("loadedmetadata", restore, { once: true });
+    activeAudio.src = cacheBustedSrc;
+    activeAudio.load();
+
+    return () => {
+      window.clearTimeout(safetyUnlock);
+      activeAudio.removeEventListener("loadedmetadata", restore);
+    };
   }, [audioReloadToken]);
 
   // Explicit Seek (handles lyric clicks, progress bar drags, and keyboard jumps reliably)
@@ -507,19 +517,27 @@ export function useAudioPlayer() {
     const activeAudio = activeDeckRef.current === "A" ? audioARef.current : audioBRef.current;
     if (!activeAudio) return;
 
-    const maxTime =
-      Number.isFinite(activeAudio.duration) && activeAudio.duration > 0.25
-        ? activeAudio.duration - 0.15
-        : seekRequest.time;
-    const target = Math.max(0, Math.min(seekRequest.time, maxTime));
-
-    try {
-      activeAudio.currentTime = target;
-      if (store.getState().isPlaying && activeAudio.paused) {
-        activeAudio.play().catch(() => {});
+    const applySeek = () => {
+      const maxTime =
+        Number.isFinite(activeAudio.duration) && activeAudio.duration > 0.25
+          ? activeAudio.duration - 0.15
+          : seekRequest.time;
+      const target = Math.max(0, Math.min(seekRequest.time, maxTime));
+      try {
+        activeAudio.currentTime = target;
+        resumeAudioContext();
+        if (store.getState().isPlaying && activeAudio.paused) {
+          activeAudio.play().catch(() => {});
+        }
+      } catch {
+        // Ignore transient InvalidStateError while media is still loading
       }
-    } catch {
-      // Ignore transient InvalidStateError while media is still loading
+    };
+
+    if (activeAudio.readyState >= 1) {
+      applySeek();
+    } else {
+      activeAudio.addEventListener("loadedmetadata", applySeek, { once: true });
     }
   }, [seekRequest]);
 
