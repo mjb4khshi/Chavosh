@@ -93,6 +93,7 @@ interface PlayerState {
   currentTime: number;
   duration: number;
   seekRequest: { time: number; id: number } | null;
+  audioReloadToken: number;
   volume: number;
   shuffle: boolean;
   shuffleQueue: Track[] | null;
@@ -122,6 +123,7 @@ interface PlayerState {
   next: () => void;
   prev: () => void;
   seek: (time: number) => void;
+  triggerAudioReload: () => void;
   setVolume: (v: number) => void;
   setCurrentTime: (t: number) => void;
   setDuration: (d: number) => void;
@@ -234,6 +236,7 @@ export const usePlayerStore = create<PlayerState>()(
       currentTime: 0,
       duration: 0,
       seekRequest: null,
+      audioReloadToken: 0,
       volume: 0.85,
       shuffle: false,
       shuffleQueue: null,
@@ -388,6 +391,8 @@ export const usePlayerStore = create<PlayerState>()(
             seekRequest: { time: clamped, id: (s.seekRequest?.id ?? 0) + 1 },
           };
         }),
+      triggerAudioReload: () =>
+        set((s) => ({ audioReloadToken: s.audioReloadToken + 1 })),
       setVolume: (v) => set({ volume: Math.max(0, Math.min(1, v)) }),
       setCurrentTime: (t) => set({ currentTime: t }),
       setDuration: (d) => set({ duration: d }),

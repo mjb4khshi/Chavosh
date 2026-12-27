@@ -36,6 +36,7 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
   const currentTrack = usePlayerStore(selectCurrentTrack);
   const currentTime = usePlayerStore((s) => s.currentTime);
   const seek = usePlayerStore((s) => s.seek);
+  const triggerAudioReload = usePlayerStore((s) => s.triggerAudioReload);
   const currentLyrics = usePlayerStore((s) => s.currentLyrics);
   const setCurrentLyrics = usePlayerStore((s) => s.setCurrentLyrics);
   const isLoadingLyrics = usePlayerStore((s) => s.isLoadingLyrics);
@@ -273,6 +274,10 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
       saveLyricsVariant(currentTrack, "chavosh_khan", parsed);
       setCurrentLyrics(parsed);
       saveLyricsToCache(currentTrack, parsed);
+      // Flush WebView2 byte-range buffer if the playing audio file was rewritten with embedded tags
+      if (embedGeneratedLyrics) {
+        triggerAudioReload();
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setAiError(msg || "تولید لیریک با خطا مواجه شد.");

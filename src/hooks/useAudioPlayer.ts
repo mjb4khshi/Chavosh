@@ -75,6 +75,7 @@ export function useAudioPlayer() {
   const volume = usePlayerStore((s) => s.volume);
   const currentTime = usePlayerStore((s) => s.currentTime);
   const seekRequest = usePlayerStore((s) => s.seekRequest);
+  const audioReloadToken = usePlayerStore((s) => s.audioReloadToken);
   const settings = usePlayerStore((s) => s.settings);
   const coverCache = usePlayerStore((s) => s.coverCache);
   const setCoverCache = usePlayerStore((s) => s.setCoverCache);
@@ -462,6 +463,43 @@ export function useAudioPlayer() {
       if (audioBRef.current) audioBRef.current.volume = volume;
     }
   }, [volume]);
+
+  // Reload active audio deck cleanly when the underlying file on disk is rewritten (e.g. embedded lyrics)
+  useEffect(() => {
+    if (audioReloadToken === 0 || !currentTrack?.path) return;
+    const activeAudio = activeDeckRef.current === "A" ? audioARef.current : audioBRef.current;
+    if (!activeAudio) return;
+
+    const savedTime = Number.isFinite(activeAudio.currentTime) ? activeAudio.currentTime : 0;
+    const wasPlaying = store.getState().isPlaying;
+    const src = toAudioSrc(currentTrack.path);
+
+    skipSeekSyncRef.current = true;
+    activeAudio.pause();
+    activeAudio.src = "";
+    activeAudio.load();
+    activeAudio.src = src;
+
+    const restore = () => {
+      const maxTime =
+        Number.isFinite(activeAudio.duration) && activeAudio.duration > 0.25
+          ? activeAudio.duration - 0.15
+          : savedTime;
+      activeAudio.currentTime = Math.max(0, Math.min(savedTime, maxTime));
+      if (wasPlaying) {
+        activeAudio.play().catch(() => {});
+      }
+      setTimeout(() => {
+        skipSeekSyncRef.current = false;
+      }, 250);
+    };
+
+    if (activeAudio.readyState >= 1) {
+      restore();
+    } else {
+      activeAudio.addEventListener("loadedmetadata", restore, { once: true });
+    }
+  }, [audioReloadToken]);
 
   // Explicit Seek (handles lyric clicks, progress bar drags, and keyboard jumps reliably)
   useEffect(() => {
