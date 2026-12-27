@@ -140,7 +140,7 @@ where
 
             if let Some(result) = stream.get_result() {
                 let mut chunk_tokens = result.tokens;
-                let mut chunk_ts = result.timestamps;
+                let mut chunk_ts = result.timestamps.unwrap_or_default();
 
                 if chunk_ts.len() < chunk_tokens.len() {
                     let step = (chunk.len() as f32 / TARGET_SAMPLE_RATE as f32)
