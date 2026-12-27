@@ -12,9 +12,10 @@
   <meta property="og:image" content="./banner.png" />
   <link rel="icon" type="image/png" href="./logo.png" />
 
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/next-persian-fonts@latest/css/arad.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <style>
     :root {
@@ -30,8 +31,8 @@
       --accent-hover: #d9644b;
       --accent-ink: #fdfaf5;
       --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-      --sans-fa: "Vazirmatn", "IBM Plex Sans", system-ui, sans-serif;
-      --sans-en: "IBM Plex Sans", "Vazirmatn", system-ui, sans-serif;
+      --sans-fa: "Arad", "IBM Plex Sans", system-ui, sans-serif;
+      --sans-en: "IBM Plex Sans", "Arad", system-ui, sans-serif;
       --max: 1120px;
     }
 
@@ -49,6 +50,8 @@
 
     body {
       font-family: var(--sans-fa);
+      font-variation-settings: "DSTY" 2;
+      font-feature-settings: "ss02" 1;
       font-size: 16px;
       line-height: 1.75;
       background: var(--bg);
@@ -58,6 +61,8 @@
 
     html[dir="ltr"] body {
       font-family: var(--sans-en);
+      font-variation-settings: normal;
+      font-feature-settings: normal;
       line-height: 1.6;
     }
 
