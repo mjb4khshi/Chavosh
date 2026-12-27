@@ -48,6 +48,9 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
   const embedGeneratedLyrics = usePlayerStore(
     (s) => s.settings.embedGeneratedLyrics ?? true
   );
+  const chavoshKhanEdition = usePlayerStore(
+    (s) => s.settings.chavoshKhanEdition ?? "pro"
+  );
 
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -276,7 +279,8 @@ export function LyricsView({ className = "", isInsideVinyl = false }: LyricsView
       const lrc = await generateLyricsWithChavoshKhan(
         currentTrack.path,
         (progress) => setAiProgress(progress),
-        embedGeneratedLyrics
+        embedGeneratedLyrics,
+        chavoshKhanEdition
       );
       const parsed = parseLrc(lrc, "chavosh_khan");
       parsed.title = currentTrack.title;

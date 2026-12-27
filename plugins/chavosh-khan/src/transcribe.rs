@@ -127,10 +127,10 @@ pub fn create_recognizer(model_dir: &Path) -> Result<OfflineRecognizer, String> 
             model_config.whisper = OfflineWhisperModelConfig {
                 encoder: Some(path_to_string(&encoder)),
                 decoder: Some(path_to_string(&decoder)),
-                language: Some(String::new()),
+                language: Some("fa".to_string()),
                 task: Some("transcribe".to_string()),
                 tail_paddings: -1,
-                enable_token_timestamps: true,
+                enable_token_timestamps: false,
                 enable_segment_timestamps: false,
             };
             model_config.tokens = Some(path_to_string(&tokens));
@@ -229,18 +229,26 @@ where
             recognizer.decode(&stream);
 
             if let Some(result) = stream.get_result() {
-                let mut chunk_tokens = result.tokens;
-                let mut chunk_ts = result.timestamps.unwrap_or_default();
-
-                // Fallback for models (like Whisper) that may return text without token arrays
-                if chunk_tokens.is_empty() && !result.text.trim().is_empty() {
-                    chunk_tokens = result
+                // Whisper uses byte-level BPE tokens which split multi-byte Persian UTF-8 chars;
+                // always use `result.text` when tokens contain replacement chars or are empty.
+                let has_broken_utf8_tokens = result.tokens.iter().any(|t| t.contains('\u{FFFD}'));
+                let use_plain_text = result.tokens.is_empty()
+                    || has_broken_utf8_tokens
+                    || result.timestamps.is_none();
+                let mut chunk_tokens = if use_plain_text && !result.text.trim().is_empty() {
+                    result
                         .text
                         .split_whitespace()
                         .map(|w| format!("▁{w}"))
-                        .collect();
-                    chunk_ts.clear();
-                }
+                        .collect()
+                } else {
+                    result.tokens
+                };
+                let mut chunk_ts = if use_plain_text {
+                    Vec::new()
+                } else {
+                    result.timestamps.unwrap_or_default()
+                };
 
                 if chunk_ts.len() < chunk_tokens.len() {
                     let step = chunk_dur / chunk_tokens.len().max(1) as f32;

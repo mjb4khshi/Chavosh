@@ -10,6 +10,7 @@ export interface PluginStatus {
   installed: boolean;
   model_installed: boolean;
   model_edition?: string | null;
+  installed_editions?: string[];
   path: string | null;
   default_url?: string;
   default_url_lite?: string;
@@ -45,6 +46,7 @@ export async function checkChavoshKhanPlugin(): Promise<PluginStatus> {
       installed: false,
       model_installed: false,
       model_edition: null,
+      installed_editions: [],
       path: null,
       default_url: getChavoshKhanReleaseUrl("pro"),
       default_url_lite: getChavoshKhanReleaseUrl("lite"),
@@ -78,7 +80,8 @@ export async function downloadChavoshKhanPlugin(
 export async function generateLyricsWithChavoshKhan(
   trackPath: string,
   onProgress?: (progress: LyricsGenProgress) => void,
-  embed: boolean = true
+  embed: boolean = true,
+  edition?: ChavoshKhanEdition
 ): Promise<string> {
   if (!isTauri()) {
     throw new Error("تولید لیریک با چاووش‌خوان تنها در نسخه دسکتاپ ممکن است.");
@@ -100,6 +103,7 @@ export async function generateLyricsWithChavoshKhan(
     const lrc = await invoke<string>("generate_lyrics_with_chavosh_khan", {
       trackPath,
       embed,
+      edition: edition ?? null,
     });
     return lrc;
   } finally {

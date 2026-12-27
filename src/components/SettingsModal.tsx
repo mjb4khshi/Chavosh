@@ -85,11 +85,11 @@ export function SettingsModal() {
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const [pluginStatus, setPluginStatus] = useState<PluginStatus | null>(null);
-  const [pluginEdition, setPluginEdition] = useState<ChavoshKhanEdition>("pro");
+  const pluginEdition: ChavoshKhanEdition = settings.chavoshKhanEdition ?? "pro";
   const [pluginBusy, setPluginBusy] = useState(false);
   const [pluginMessage, setPluginMessage] = useState<string | null>(null);
   const [pluginError, setPluginError] = useState<string | null>(null);
-  const [pluginUrl, setPluginUrl] = useState(() => getChavoshKhanReleaseUrl("pro"));
+  const [pluginUrl, setPluginUrl] = useState(() => getChavoshKhanReleaseUrl(pluginEdition));
 
   // In-app auto-updater state
   const [updateChecking, setUpdateChecking] = useState(false);
@@ -103,17 +103,11 @@ export function SettingsModal() {
     checkChavoshKhanPlugin()
       .then((status) => {
         setPluginStatus(status);
-        const preferred: ChavoshKhanEdition =
-          status.model_edition === "ultra"
-            ? "ultra"
-            : status.model_edition === "lite"
-            ? "lite"
-            : "pro";
-        setPluginEdition(preferred);
+        const activeEd = settings.chavoshKhanEdition ?? "pro";
         const url =
-          preferred === "ultra"
+          activeEd === "ultra"
             ? status.default_url_ultra || getChavoshKhanReleaseUrl("ultra")
-            : preferred === "pro"
+            : activeEd === "pro"
             ? status.default_url_pro || getChavoshKhanReleaseUrl("pro")
             : status.default_url_lite || getChavoshKhanReleaseUrl("lite");
         setPluginUrl(url);
@@ -122,7 +116,7 @@ export function SettingsModal() {
   }, []);
 
   const handleSelectEdition = (edition: ChavoshKhanEdition) => {
-    setPluginEdition(edition);
+    updateSettings({ chavoshKhanEdition: edition });
     const url =
       edition === "ultra"
         ? pluginStatus?.default_url_ultra || getChavoshKhanReleaseUrl("ultra")
@@ -130,6 +124,11 @@ export function SettingsModal() {
         ? pluginStatus?.default_url_pro || getChavoshKhanReleaseUrl("pro")
         : pluginStatus?.default_url_lite || getChavoshKhanReleaseUrl("lite");
     setPluginUrl(url);
+    const alreadyInstalled = pluginStatus?.installed_editions?.includes(edition);
+    if (alreadyInstalled) {
+      setPluginError(null);
+      setPluginMessage(`مدل ${edition.toUpperCase()} از قبل نصب است و فعال شد.`);
+    }
   };
 
   const handleCheckForUpdates = async () => {
@@ -591,47 +590,33 @@ export function SettingsModal() {
 
               {/* Model Edition Selector: Lite (int8), Pro (FP32), Ultra (Whisper Turbo) */}
               <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleSelectEdition("lite")}
-                  disabled={pluginBusy}
-                  className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
-                    pluginEdition === "lite"
-                      ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
-                      : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
-                  }`}
-                >
-                  <div className="text-[11px] font-bold text-base-content">Lite (int8)</div>
-                  <div className="text-[9.5px] text-neutral mt-0.5">~67 MB · سبک</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectEdition("pro")}
-                  disabled={pluginBusy}
-                  className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
-                    pluginEdition === "pro"
-                      ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
-                      : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
-                  }`}
-                >
-                  <div className="text-[11px] font-bold text-base-content">Pro (FP32)</div>
-                  <div className="text-[9.5px] text-neutral mt-0.5">~234 MB · دقیق</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectEdition("ultra")}
-                  disabled={pluginBusy}
-                  className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
-                    pluginEdition === "ultra"
-                      ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
-                      : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
-                  }`}
-                >
-                  <div className="text-[11px] font-bold text-base-content">Ultra (Whisper)</div>
-                  <div className="text-[9.5px] text-neutral mt-0.5">~540 MB · مداحی/اکو</div>
-                </button>
+                {([
+                  { id: "lite" as const, title: "Lite (int8)", sub: "~67 MB · سبک" },
+                  { id: "pro" as const, title: "Pro (FP32)", sub: "~234 MB · دقیق" },
+                  { id: "ultra" as const, title: "Ultra (Whisper)", sub: "~540 MB · مداحی/اکو" },
+                ]).map((item) => {
+                  const isSelected = pluginEdition === item.id;
+                  const isInstalled = pluginStatus?.installed_editions?.includes(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectEdition(item.id)}
+                      disabled={pluginBusy}
+                      className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                        isSelected
+                          ? "border-[var(--primary,#0066a4)] bg-[color-mix(in_oklab,var(--primary,#0066a4)_14%,transparent)]"
+                          : "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-bold text-base-content truncate">{item.title}</span>
+                        {isInstalled && <Check size={11} className="text-emerald-400 shrink-0" />}
+                      </div>
+                      <div className="text-[9.5px] text-neutral mt-0.5">{item.sub}</div>
+                    </button>
+                  );
+                })}
               </div>
 
               <input

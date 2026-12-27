@@ -50,6 +50,7 @@ pub struct PluginStatus {
     pub installed: bool,
     pub model_installed: bool,
     pub model_edition: Option<String>,
+    pub installed_editions: Vec<String>,
     pub path: Option<String>,
     pub default_url: String,
     pub default_url_lite: String,
@@ -141,11 +142,97 @@ fn clean_old_model_files(dir: &Path) {
     }
 }
 
+fn list_installed_editions(dir: &Path) -> Vec<String> {
+    let mut editions = Vec::new();
+    let models_root = dir.join("models");
+    for ed in ["lite", "pro", "ultra", "custom"] {
+        let ed_dir = models_root.join(ed);
+        if has_model_files(&ed_dir) {
+            editions.push(ed.to_string());
+        }
+    }
+    // Backward compatibility: detect legacy root-level model files
+    if let Some(root_ed) = detect_model_edition(dir) {
+        if !editions.contains(&root_ed) {
+            editions.push(root_ed);
+        }
+    }
+    editions
+}
+
+fn resolve_model_dir_for_edition(dir: &Path, requested: Option<&str>) -> Option<PathBuf> {
+    let models_root = dir.join("models");
+    if let Some(ed) = requested {
+        let candidate = models_root.join(ed);
+        if has_model_files(&candidate) {
+            return Some(candidate);
+        }
+        if detect_model_edition(dir).as_deref() == Some(ed) {
+            return Some(dir.to_path_buf());
+        }
+    }
+    for ed in ["pro", "ultra", "lite", "custom"] {
+        let candidate = models_root.join(ed);
+        if has_model_files(&candidate) {
+            return Some(candidate);
+        }
+    }
+    if has_model_files(dir) {
+        return Some(dir.to_path_buf());
+    }
+    None
+}
+
+fn organize_extracted_files(staging_dir: &Path, plugin_dir: &Path) -> Result<(), String> {
+    flatten_single_nested_dir(staging_dir)?;
+    fs::create_dir_all(plugin_dir)
+        .map_err(|e| format!("Failed to create plugin directory: {e}"))?;
+
+    // Copy binary into plugin_dir root
+    let staged_bin = staging_dir.join(BINARY_NAME);
+    if staged_bin.is_file() {
+        let target_bin = plugin_dir.join(BINARY_NAME);
+        fs::copy(&staged_bin, &target_bin)
+            .map_err(|e| format!("Failed to install plugin binary: {e}"))?;
+        ensure_executable(&target_bin)?;
+    }
+
+    // Detect model edition and store model files inside plugin_dir/models/<edition>/
+    if let Some(edition) = detect_model_edition(staging_dir) {
+        let edition_dir = plugin_dir.join("models").join(&edition);
+        fs::create_dir_all(&edition_dir)
+            .map_err(|e| format!("Failed to create model edition directory: {e}"))?;
+        clean_old_model_files(&edition_dir);
+
+        for entry in fs::read_dir(staging_dir)
+            .map_err(|e| format!("Failed to read staged files: {e}"))?
+            .filter_map(|e| e.ok())
+        {
+            let p = entry.path();
+            if p.is_file() {
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if name.ends_with(".onnx") || name.ends_with("tokens.txt") {
+                    let dst = edition_dir.join(entry.file_name());
+                    fs::copy(&p, &dst)
+                        .map_err(|e| format!("Failed to install model file: {e}"))?;
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn inspect_plugin_dir(dir: &Path) -> PluginStatus {
     let bin_path = dir.join(BINARY_NAME);
     let installed = bin_path.is_file();
-    let model_installed = has_model_files(dir);
-    let model_edition = detect_model_edition(dir);
+    let installed_editions = list_installed_editions(dir);
+    let model_installed = !installed_editions.is_empty();
+    let model_edition = installed_editions.first().cloned();
     let path = if dir.exists() {
         Some(dir.to_string_lossy().to_string())
     } else {
@@ -159,6 +246,7 @@ fn inspect_plugin_dir(dir: &Path) -> PluginStatus {
         installed,
         model_installed,
         model_edition,
+        installed_editions,
         path,
         default_url: default_url_pro.clone(),
         default_url_lite,
@@ -348,11 +436,23 @@ pub async fn install_chavosh_khan_from_path(
                 .to_lowercase();
 
             if file_name.ends_with(".zip") {
-                clean_old_model_files(&dest_dir);
-                extract_zip_archive(&src, &dest_dir)?;
+                let staging = dest_dir.join("_staging_import");
+                let _ = fs::remove_dir_all(&staging);
+                fs::create_dir_all(&staging)
+                    .map_err(|e| format!("Failed to create staging dir: {e}"))?;
+                extract_zip_archive(&src, &staging)?;
+                let res = organize_extracted_files(&staging, &dest_dir);
+                let _ = fs::remove_dir_all(&staging);
+                res?;
             } else if file_name.ends_with(".tar.gz") || file_name.ends_with(".tgz") {
-                clean_old_model_files(&dest_dir);
-                extract_tar_gz_archive(&src, &dest_dir)?;
+                let staging = dest_dir.join("_staging_import");
+                let _ = fs::remove_dir_all(&staging);
+                fs::create_dir_all(&staging)
+                    .map_err(|e| format!("Failed to create staging dir: {e}"))?;
+                extract_tar_gz_archive(&src, &staging)?;
+                let res = organize_extracted_files(&staging, &dest_dir);
+                let _ = fs::remove_dir_all(&staging);
+                res?;
             } else {
                 let target_name = src
                     .file_name()
@@ -422,17 +522,28 @@ pub async fn download_chavosh_khan_plugin(
                 .map_err(|e| format!("Failed to flush downloaded archive: {e}"))?;
         }
 
-        clean_old_model_files(&dest_dir);
+        let staging = dest_dir.join("_staging_download");
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging)
+            .map_err(|e| format!("Failed to create staging directory: {e}"))?;
+
         let extract_result = if is_tar_gz {
-            extract_tar_gz_archive(&temp_path, &dest_dir)
+            extract_tar_gz_archive(&temp_path, &staging)
         } else {
-            extract_zip_archive(&temp_path, &dest_dir)
+            extract_zip_archive(&temp_path, &staging)
         };
 
         let _ = fs::remove_file(&temp_path);
-        extract_result?;
+        if let Err(e) = extract_result {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
+        }
 
-        finalize_install(&dest_dir)
+        let organize_res = organize_extracted_files(&staging, &dest_dir);
+        let _ = fs::remove_dir_all(&staging);
+        organize_res?;
+
+        Ok(inspect_plugin_dir(&dest_dir))
     })
     .await
     .map_err(|e| format!("Download task failed: {e}"))?
@@ -443,6 +554,7 @@ pub async fn generate_lyrics_with_chavosh_khan(
     app: AppHandle,
     track_path: String,
     embed: bool,
+    edition: Option<String>,
 ) -> Result<String, String> {
     let plugin_dir = get_plugin_dir(&app)?;
     let bin_path = plugin_dir.join(BINARY_NAME);
@@ -451,6 +563,8 @@ pub async fn generate_lyrics_with_chavosh_khan(
         if !bin_path.is_file() {
             return Err("افزونه چاووش‌خوان نصب نشده است.".to_string());
         }
+        let model_dir = resolve_model_dir_for_edition(&plugin_dir, edition.as_deref())
+            .ok_or_else(|| "مدل انتخاب‌شده برای چاووش‌خوان نصب نشده است.".to_string())?;
         let track_p = PathBuf::from(&track_path);
         if !track_p.is_file() {
             return Err(format!("فایل صوتی یافت نشد: {track_path}"));
@@ -460,7 +574,7 @@ pub async fn generate_lyrics_with_chavosh_khan(
         cmd.arg("--input")
             .arg(&track_p)
             .arg("--model-dir")
-            .arg(&plugin_dir)
+            .arg(&model_dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 

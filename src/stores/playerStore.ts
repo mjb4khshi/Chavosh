@@ -31,6 +31,7 @@ export interface Settings {
   vinylVisualizerEnabled?: boolean;
   vinylBeatPulseEnabled?: boolean;
   embedGeneratedLyrics?: boolean;
+  chavoshKhanEdition?: "lite" | "pro" | "ultra";
 }
 
 interface PlayerState {
@@ -261,6 +262,7 @@ export const usePlayerStore = create<PlayerState>()(
         vinylVisualizerEnabled: true,
         vinylBeatPulseEnabled: true,
         embedGeneratedLyrics: true,
+        chavoshKhanEdition: "pro",
       },
 
       setTracks: (tracks) => set({ tracks }),
